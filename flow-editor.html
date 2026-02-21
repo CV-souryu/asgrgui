@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>可视化拖拽编排 UI</title>
+    <style>
+        :root {
+            --primary-color: #3b82f6;
+            --bg-color: #f8fafc;
+            --panel-bg: #ffffff;
+            --border-color: #e2e8f0;
+            --text-color: #1e293b;
+            --node-width: 140px;
+            --node-height: 50px;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color);
+            height: 100vh;
+            display: flex;
+            overflow: hidden;
+            color: var(--text-color);
+        }
+
+        /* Sidebar */
+        .sidebar {
+            width: 250px;
+            background: var(--panel-bg);
+            border-right: 1px solid var(--border-color);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.02);
+            z-index: 10;
+        }
+
+        .sidebar-title {
+            font-size: 16px;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+
+        .draggable-item {
+            background: white;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 10px 15px;
+            cursor: grab;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            transition: all 0.2s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            user-select: none;
+        }
+
+        .draggable-item:hover {
+            border-color: var(--primary-color);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 6px rgba(59, 130, 246, 0.1);
+        }
+
+        .draggable-item:active {
+            cursor: grabbing;
+        }
+
+        .icon-box {
+            width: 24px;
+            height: 24px;
+            background: #eff6ff;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--primary-color);
+            font-size: 12px;
+            font-weight: bold;
+        }
+
+        /* Canvas Area */
+        .canvas-container {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+            cursor: grab;
+        }
+        
+        .canvas-container:active {
+            cursor: grabbing;
+        }
+
+        /* SVG Layer for Lines */
+        svg.connections {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass through to nodes */
+            z-index: 0;
+        }
+
+        .connection-line {
+            fill: none;
+            stroke: #94a3b8;
+            stroke-width: 2;
+            transition: stroke 0.3s;
+        }
+
+        .connection-line.highlight {
+            stroke: var(--primary-color);
+            stroke-width: 3;
+            stroke-dasharray: 5;
+        }
+
+        /* Nodes on Canvas */
+        .node {
+            position: absolute;
+            width: var(--node-width);
+            height: var(--node-height);
+            background: white;
+            border: 2px solid var(--border-color);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+            font-weight: 500;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            cursor: pointer;
+            z-index: 1;
+            transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
+            user-select: none;
+        }
+
+        .node:hover {
+            border-color: #cbd5e1;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.08);
+        }
+
+        .node.selected {
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+        }
+
+        .node.is-start {
+            border-color: #22c55e;
+            background: #f0fdf4;
+        }
+
+        .node.is-end {
+            border-color: #ef4444;
+            background: #fef2f2;
+        }
+
+        /* Drag & Drop Visual Feedback */
+        .ghost-node {
+            position: absolute;
+            width: var(--node-width);
+            height: var(--node-height);
+            background: rgba(59, 130, 246, 0.1);
+            border: 2px dashed var(--primary-color);
+            border-radius: 8px;
+            pointer-events: none;
+            z-index: 100;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--primary-color);
+            font-size: 12px;
+            opacity: 0.8;
+        }
+
+        /* Drop Zones Indicators */
+        .drop-indicator {
+            position: absolute;
+            pointer-events: none;
+            z-index: 50;
+            display: none;
+        }
+
+        .drop-indicator.visible {
+            display: block;
+        }
+
+        /* Branch Trigger Area highlight */
+        .node-highlight-branch {
+            box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.4);
+            border-color: var(--primary-color);
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <div class="sidebar-title">组件库</div>
+        <div class="draggable-item" draggable="true" data-type="process">
+            <div class="icon-box">P</div>
+            <span>中间块 (Process)</span>
+        </div>
+        <div class="draggable-item" draggable="true" data-type="end">
+            <div class="icon-box" style="color: #ef4444; background: #fef2f2;">E</div>
+            <span>终点块 (End)</span>
+        </div>
+        
+        <div style="margin-top: auto; font-size: 12px; color: #64748b; line-height: 1.5;">
+            <p><strong>操作指南：</strong></p>
+            <ul style="padding-left: 20px; margin: 0;">
+                <li><strong>追加：</strong>拖拽到某个块的右侧。</li>
+                <li><strong>插入：</strong>拖拽到两块之间的连线上。</li>
+                <li><strong>分支：</strong>拖拽到某个块的底部区域。</li>
+                <li><strong>画布：</strong>按住鼠标左键拖拽画布移动。</li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="canvas-container" id="canvas">
+        <svg class="connections" id="connections-layer"></svg>
+        <div id="nodes-layer"></div>
+    </div>
+
+<script>
+    // --- Data Model ---
+    // Using a Graph structure: Nodes and Edges
+    const state = {
+        nodes: [
+            { id: 'start', type: 'start', text: '开始 (Start)', x: 100, y: 300 }
+        ],
+        // Edges: { from: 'id', to: 'id' }
+        edges: []
+    };
+
+    // Configuration
+    const NODE_WIDTH = 140;
+    const NODE_HEIGHT = 50;
+    const GAP_X = 100;
+    const GAP_Y = 100;
+
+    // --- DOM Elements ---
+    const canvas = document.getElementById('canvas');
+    const nodesLayer = document.getElementById('nodes-layer');
+    const connectionsLayer = document.getElementById('connections-layer');
+    
+    // --- State Variables ---
+    let isDraggingFromSidebar = false;
+    let draggedType = null;
+    let ghostNode = null;
+    let currentDropTarget = null; // { type: 'append'|'insert'|'branch', targetNodeId, targetEdgeIndex }
+    
+    // Canvas Pan State
+    let isPanning = false;
+    let panStart = { x: 0, y: 0 };
+    let panOffset = { x: 0, y: 0 };
+
+    // --- Initialization ---
+    function init() {
+        // Initial Layout and Render
+        layout();
+        render();
+
+        // Sidebar Drag Events
+        const sidebarItems = document.querySelectorAll('.draggable-item');
+        sidebarItems.forEach(item => {
+            item.addEventListener('dragstart', (e) => {
+                isDraggingFromSidebar = true;
+                draggedType = item.dataset.type;
+                e.dataTransfer.effectAllowed = 'copy';
+                // Create ghost immediately for better visuals, but native drag image is limited.
+                // We will use dragover on canvas to show the "real" interactive ghost.
+            });
+            item.addEventListener('dragend', () => {
+                isDraggingFromSidebar = false;
+                draggedType = null;
+                clearGhost();
+            });
+        });
+
+        // Canvas Events
+        canvas.addEventListener('dragover', handleDragOver);
+        canvas.addEventListener('drop', handleDrop);
+        canvas.addEventListener('dragleave', handleDragLeave);
+        
+        // Canvas Panning
+        canvas.addEventListener('mousedown', (e) => {
+            if (e.target === canvas || e.target.tagName === 'SVG') {
+                isPanning = true;
+                panStart = { x: e.clientX - panOffset.x, y: e.clientY - panOffset.y };
+            }
+        });
+        window.addEventListener('mousemove', (e) => {
+            if (isPanning) {
+                panOffset.x = e.clientX - panStart.x;
+                panOffset.y = e.clientY - panStart.y;
+                render(); // Re-render to update positions
+            }
+        });
+        window.addEventListener('mouseup', () => {
+            isPanning = false;
+        });
+    }
+
+    // --- Core Logic: Hit Testing & Auto-Wiring ---
+
+    function handleDragOver(e) {
+        e.preventDefault(); // Allow drop
+        if (!isDraggingFromSidebar) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left - panOffset.x;
+        const mouseY = e.clientY - rect.top - panOffset.y;
+
+        // Update Ghost Position
+        if (!ghostNode) {
+            ghostNode = document.createElement('div');
+            ghostNode.className = 'ghost-node';
+            ghostNode.innerText = draggedType === 'process' ? 'P' : 'E';
+            canvas.appendChild(ghostNode);
+        }
+        ghostNode.style.transform = `translate(${mouseX + panOffset.x}px, ${mouseY + panOffset.y}px)`; // Just follow mouse visually
+        // Note: For snapping visual, we usually snap the ghost. Here we keep ghost on mouse, highlight target.
+
+        // 1. Detect Interaction
+        const candidate = findDropCandidate(mouseX, mouseY);
+        
+        // 2. Visualize Feedback
+        updateFeedback(candidate);
+        
+        currentDropTarget = candidate;
+    }
+
+    function findDropCandidate(x, y) {
+        // Thresholds
+        const NODE_HIT_MARGIN = 30;
+        const LINE_HIT_DIST = 20;
+
+        // A. Check for "Insert" on existing edges
+        // Check distance to line segments
+        for (let i = 0; i < state.edges.length; i++) {
+            const edge = state.edges[i];
+            const source = state.nodes.find(n => n.id === edge.from);
+            const target = state.nodes.find(n => n.id === edge.to);
+            if (!source || !target) continue;
+
+            const dist = pointToSegmentDistance(x, y, 
+                source.x + NODE_WIDTH, source.y + NODE_HEIGHT/2, 
+                target.x, target.y + NODE_HEIGHT/2
+            );
+
+            if (dist < LINE_HIT_DIST) {
+                return { type: 'insert', edgeIndex: i, source, target };
+            }
+        }
+
+        // B. Check for Nodes (Append or Branch)
+        for (const node of state.nodes) {
+            // Simple box collision with expansion
+            if (x > node.x - NODE_HIT_MARGIN && x < node.x + NODE_WIDTH + NODE_HIT_MARGIN &&
+                y > node.y - NODE_HIT_MARGIN && y < node.y + NODE_HEIGHT + NODE_HIT_MARGIN) {
+                
+                // Determine sub-zone
+                const centerX = node.x + NODE_WIDTH / 2;
+                const centerY = node.y + NODE_HEIGHT / 2;
+                
+                // If right side -> Append
+                // If bottom side -> Branch
+                // Simple logic: if closer to bottom edge than right edge?
+                // Let's explicitly define zones.
+                
+                // Right Zone (Append)
+                if (x > node.x + NODE_WIDTH * 0.7) {
+                    return { type: 'append', targetNodeId: node.id };
+                }
+                
+                // Bottom Zone (Branch) - Priority if vaguely in middle-bottom
+                if (y > node.y + NODE_HEIGHT * 0.5) {
+                    return { type: 'branch', targetNodeId: node.id };
+                }
+                
+                // Default to Append if just hovering body (or branch? let's default append for flow)
+                return { type: 'append', targetNodeId: node.id };
+            }
+        }
+
+        return null;
+    }
+
+    function handleDrop(e) {
+        e.preventDefault();
+        clearGhost();
+        if (!currentDropTarget) return;
+
+        const newId = 'node_' + Date.now();
+        const newNode = {
+            id: newId,
+            type: draggedType,
+            text: draggedType === 'process' ? '中间块' : '终点块',
+            x: 0, y: 0 // Will be calculated by layout
+        };
+
+        // Modify Data Model
+        if (currentDropTarget.type === 'append') {
+            state.nodes.push(newNode);
+            state.edges.push({ from: currentDropTarget.targetNodeId, to: newId });
+        
+        } else if (currentDropTarget.type === 'branch') {
+            state.nodes.push(newNode);
+            state.edges.push({ from: currentDropTarget.targetNodeId, to: newId });
+        
+        } else if (currentDropTarget.type === 'insert') {
+            state.nodes.push(newNode);
+            // Remove old edge
+            const oldEdge = state.edges[currentDropTarget.edgeIndex];
+            state.edges.splice(currentDropTarget.edgeIndex, 1);
+            // Add new edges: Source -> New -> Target
+            state.edges.push({ from: oldEdge.from, to: newId });
+            state.edges.push({ from: newId, to: oldEdge.to });
+        }
+
+        currentDropTarget = null;
+        
+        // Auto Layout & Render
+        layout();
+        render();
+    }
+
+    function handleDragLeave(e) {
+        // Cleanup if leaving canvas (optional, dragend handles most)
+    }
+
+    function clearGhost() {
+        if (ghostNode) {
+            ghostNode.remove();
+            ghostNode = null;
+        }
+        // Remove all highlights
+        render(); // Brute force clear highlights
+    }
+
+    function updateFeedback(candidate) {
+        // Clear previous highlights (cheap way: re-render lines only or remove classes)
+        // For prototype, we can toggle classes.
+        
+        // Reset node highlights
+        document.querySelectorAll('.node').forEach(el => {
+            el.classList.remove('node-highlight-branch');
+            el.style.borderColor = '';
+        });
+        
+        // Reset line highlights
+        document.querySelectorAll('.connection-line').forEach(el => {
+            el.classList.remove('highlight');
+        });
+
+        if (!candidate) return;
+
+        if (candidate.type === 'append') {
+            const el = document.getElementById(candidate.targetNodeId);
+            if (el) el.style.borderColor = '#22c55e'; // Green for success
+        } 
+        else if (candidate.type === 'branch') {
+            const el = document.getElementById(candidate.targetNodeId);
+            if (el) el.classList.add('node-highlight-branch');
+        } 
+        else if (candidate.type === 'insert') {
+            // Find the SVG line
+            // We need a way to map edges to DOM elements. 
+            // Since we redraw SVG every frame, we can match by index or ID.
+            // Let's assume order matches or add data-attributes.
+            // For now, let's just use the index from finding.
+            const lines = document.querySelectorAll('.connection-line');
+            if (lines[candidate.edgeIndex]) {
+                lines[candidate.edgeIndex].classList.add('highlight');
+            }
+        }
+    }
+
+    // --- Auto Layout Engine (Simple Tree) ---
+    // Converts the graph to a visual tree structure (Horizontal)
+    function layout() {
+        // 1. Build Adjacency List
+        const adj = {};
+        state.nodes.forEach(n => adj[n.id] = []);
+        state.edges.forEach(e => {
+            if (adj[e.from]) adj[e.from].push(e.to);
+        });
+
+        // 2. Find Roots (nodes with no incoming edges)
+        const incoming = new Set(state.edges.map(e => e.to));
+        const roots = state.nodes.filter(n => !incoming.has(n.id));
+
+        // 3. BFS/DFS Layer Assignment (simplified for "Start -> Branches")
+        // We will do a recursive Y-allocation.
+        // x = depth * (WIDTH + GAP)
+        // y = managed by recursive leaf counting or accumulating height.
+        
+        const visited = new Set();
+        let currentY = 100;
+
+        function traverse(nodeId, depth) {
+            if (visited.has(nodeId)) return; // Avoid cycles
+            visited.add(nodeId);
+
+            const node = state.nodes.find(n => n.id === nodeId);
+            const children = adj[nodeId] || [];
+
+            // X Position is deterministic based on depth
+            node.x = 100 + depth * (NODE_WIDTH + GAP_X);
+
+            if (children.length === 0) {
+                // Leaf: assign Y and increment
+                node.y = currentY;
+                currentY += (NODE_HEIGHT + GAP_Y);
+            } else {
+                // Parent: Place children first, then center parent relative to children
+                let firstChildY = null;
+                let lastChildY = null;
+
+                children.forEach((childId, index) => {
+                    traverse(childId, depth + 1);
+                    const childNode = state.nodes.find(n => n.id === childId);
+                    if (index === 0) firstChildY = childNode.y;
+                    if (index === children.length - 1) lastChildY = childNode.y;
+                });
+
+                // Center Y
+                node.y = (firstChildY + lastChildY) / 2;
+            }
+        }
+
+        // Reset Y for layout calculation
+        currentY = 100;
+        roots.forEach(r => traverse(r.id, 0));
+    }
+
+    // --- Rendering ---
+    function render() {
+        // 1. Render Nodes
+        nodesLayer.innerHTML = '';
+        state.nodes.forEach(node => {
+            const el = document.createElement('div');
+            el.className = `node ${node.type === 'start' ? 'is-start' : ''} ${node.type === 'end' ? 'is-end' : ''}`;
+            el.id = node.id;
+            el.style.transform = `translate(${node.x + panOffset.x}px, ${node.y + panOffset.y}px)`;
+            el.innerText = node.text || node.type;
+            
+            // Add a small label if it has multiple outputs
+            // (Optional visual polish)
+
+            nodesLayer.appendChild(el);
+        });
+
+        // 2. Render Connections
+        connectionsLayer.innerHTML = '';
+        state.edges.forEach(edge => {
+            const source = state.nodes.find(n => n.id === edge.from);
+            const target = state.nodes.find(n => n.id === edge.to);
+            if (!source || !target) return;
+
+            const startX = source.x + NODE_WIDTH + panOffset.x;
+            const startY = source.y + NODE_HEIGHT / 2 + panOffset.y;
+            const endX = target.x + panOffset.x;
+            const endY = target.y + NODE_HEIGHT / 2 + panOffset.y;
+
+            // Bezier Curve
+            const c1x = startX + 50;
+            const c1y = startY;
+            const c2x = endX - 50;
+            const c2y = endY;
+
+            const d = `M ${startX} ${startY} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${endX} ${endY}`;
+
+            const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+            path.setAttribute("d", d);
+            path.setAttribute("class", "connection-line");
+            connectionsLayer.appendChild(path);
+        });
+    }
+
+    // --- Math Helper ---
+    function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+        const A = px - x1;
+        const B = py - y1;
+        const C = x2 - x1;
+        const D = y2 - y1;
+
+        const dot = A * C + B * D;
+        const len_sq = C * C + D * D;
+        let param = -1;
+        if (len_sq != 0) // in case of 0 length line
+            param = dot / len_sq;
+
+        let xx, yy;
+
+        if (param < 0) {
+            xx = x1;
+            yy = y1;
+        }
+        else if (param > 1) {
+            xx = x2;
+            yy = y2;
+        }
+        else {
+            xx = x1 + param * C;
+            yy = y1 + param * D;
+        }
+
+        const dx = px - xx;
+        const dy = py - yy;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    // Start
+    init();
+
+</script>
+</body>
+</html>
