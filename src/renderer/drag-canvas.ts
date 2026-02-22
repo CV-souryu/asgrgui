@@ -7,6 +7,16 @@ import type {
   SettingsField
 } from "./types";
 
+// 地图点类型，所有字段可选
+type MapPoint = {
+  type?: string;
+  detour?: boolean;
+  night?: boolean;
+  pos?: number[]; // 新格式
+  position?: number[]; // 兼容旧格式
+  next: string[];
+};
+
 const knownBlockIds = new Set(["enter-stage", "sortie", "resupply", "group", "fleet", "return-port"]);
 let lastDragMeta: { label?: string; blockId?: string; flowId?: string } = {};
 let flowLookup: ((flowId: string) => FlowSnapshot | undefined) | null = null;
@@ -1067,7 +1077,7 @@ export class DragCanvas {
         ${isSelected && hasSettings ? `<div class=\"node-settings\">${settings.join("")}</div>` : ""}
         ${node.blockId === "group" && isSelected ? this.renderGroupChildren(node) : ""}
         ${node.blockId === "group" ? `<button class=\"group-enter\" type=\"button\">进入任务组</button>` : ""}
-        ${node.blockId === "enter-stage" && isSelected ? `<button class=\"map-enter\" type=\"button\">进入关卡地图</button>` : ""}
+        ${node.blockId === "enter-stage" && isSelected ? `<button class=\"group-enter map-enter\" type=\"button\">进入关卡地图</button>` : ""}
       `;
 
       el.addEventListener("click", (event) => {
@@ -1253,50 +1263,61 @@ export class DragCanvas {
     marker.appendChild(arrowPath);
     defs.appendChild(marker);
     this.connectionsLayer.appendChild(defs);
+    // --- 重构连线渲染 ---
     this.edges.forEach((edge, index) => {
       const source = this.nodes.find((node) => node.id === edge.from);
       const target = this.nodes.find((node) => node.id === edge.to);
-      if (!source || !target) {
-        return;
-      }
+      if (!source || !target) return;
 
       const sourceSize = this.getNodeSize(source.id);
       const targetSize = this.getNodeSize(target.id);
+      const sourceBox = { x: source.x, y: source.y, w: sourceSize.width, h: sourceSize.height };
+      const targetBox = { x: target.x, y: target.y, w: targetSize.width, h: targetSize.height };
 
-      const sourceCenterX = source.x + sourceSize.width / 2;
-      const sourceCenterY = source.y + sourceSize.height / 2;
-      const targetCenterX = target.x + targetSize.width / 2;
-      const targetCenterY = target.y + targetSize.height / 2;
-      const dxCenter = targetCenterX - sourceCenterX;
-      const dyCenter = targetCenterY - sourceCenterY;
-      const anchorOffsets = (node: DragNode, size: { width: number; height: number }, offsets: number[]) => {
-        const anchors: Array<{ x: number; y: number }> = [];
-        offsets.forEach((offset) => {
-          anchors.push({ x: node.x + size.width / 2, y: node.y - offset });
-          anchors.push({ x: node.x + size.width / 2, y: node.y + size.height + offset });
-          anchors.push({ x: node.x - offset, y: node.y + size.height / 2 });
-          anchors.push({ x: node.x + size.width + offset, y: node.y + size.height / 2 });
-        });
-        return anchors;
-      };
-      const anchorSteps = [0, 6, 16, 30, 48, 64];
-      const sourceAnchors = anchorOffsets(source, sourceSize, anchorSteps);
-      const targetAnchors = anchorOffsets(target, targetSize, anchorSteps);
-      let startX = sourceCenterX;
-      let startY = sourceCenterY;
-      let endX = targetCenterX;
-      let endY = targetCenterY;
-      let bestScore = Number.POSITIVE_INFINITY;
-      let bestClearScore = Number.POSITIVE_INFINITY;
-      let bestClearStart: { x: number; y: number } | null = null;
-      let bestClearEnd: { x: number; y: number } | null = null;
-      const allNodes = this.nodes.map((node) => {
-        const size = this.getNodeSize(node.id);
-        return { id: node.id, x1: node.x, y1: node.y, x2: node.x + size.width, y2: node.y + size.height };
+      // 四边锚点
+      const getEdgeAnchors = (box: { x: number; y: number; w: number; h: number }) => [
+        { x: box.x + box.w / 2, y: box.y, dir: "top" },
+        { x: box.x + box.w / 2, y: box.y + box.h, dir: "bottom" },
+        { x: box.x, y: box.y + box.h / 2, dir: "left" },
+        { x: box.x + box.w, y: box.y + box.h / 2, dir: "right" },
+      ];
+      const sourceAnchors = getEdgeAnchors(sourceBox);
+      const targetAnchors = getEdgeAnchors(targetBox);
+
+      // 计算中心点斜率正负性
+      const dx = (targetBox.x + targetBox.w / 2) - (sourceBox.x + sourceBox.w / 2);
+      const dy = (targetBox.y + targetBox.h / 2) - (sourceBox.y + sourceBox.h / 2);
+      const sign = (v: number) => (v > 0 ? 1 : v < 0 ? -1 : 0);
+      const slopeSign = { x: sign(dx), y: sign(dy) };
+
+      // 只允许斜率正负性一致的锚点组合
+      const anchorPairs: Array<{ s: { x: number; y: number; dir: string }, t: { x: number; y: number; dir: string } }> = [];
+      for (const s of sourceAnchors) {
+        for (const t of targetAnchors) {
+          // 水平直线
+          if (s.y === t.y && slopeSign.x !== 0 && s.dir.match(/left|right/) && t.dir.match(/left|right/)) {
+            if (sign(t.x - s.x) === slopeSign.x) anchorPairs.push({ s, t });
+          }
+          // 竖直直线
+          else if (s.x === t.x && slopeSign.y !== 0 && s.dir.match(/top|bottom/) && t.dir.match(/top|bottom/)) {
+            if (sign(t.y - s.y) === slopeSign.y) anchorPairs.push({ s, t });
+          }
+          // 斜线
+          else if (s.x !== t.x && s.y !== t.y) {
+            if (sign(t.x - s.x) === slopeSign.x && sign(t.y - s.y) === slopeSign.y) {
+              anchorPairs.push({ s, t });
+            }
+          }
+        }
+      }
+
+      // 检查遮挡
+      const allRects = this.nodes.map((node) => {
+        const sz = this.getNodeSize(node.id);
+        return { id: node.id, x1: node.x, y1: node.y, x2: node.x + sz.width, y2: node.y + sz.height };
       });
-      const pointInRect = (x: number, y: number, rect: { x1: number; y1: number; x2: number; y2: number }) => {
-        return x >= rect.x1 && x <= rect.x2 && y >= rect.y1 && y <= rect.y2;
-      };
+      const pointInRect = (x: number, y: number, rect: { x1: number; y1: number; x2: number; y2: number }) =>
+        x > rect.x1 && x < rect.x2 && y > rect.y1 && y < rect.y2;
       const segIntersects = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }, d: { x: number; y: number }) => {
         const cross = (p1: { x: number; y: number }, p2: { x: number; y: number }, p3: { x: number; y: number }) =>
           (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x);
@@ -1304,73 +1325,38 @@ export class DragCanvas {
         const d2 = cross(a, b, d);
         const d3 = cross(c, d, a);
         const d4 = cross(c, d, b);
-        if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
-          return true;
-        }
-        return false;
+        return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
       };
       const segmentIntersectsRect = (x1: number, y1: number, x2: number, y2: number, rect: { x1: number; y1: number; x2: number; y2: number }) => {
-        if (pointInRect(x1, y1, rect) || pointInRect(x2, y2, rect)) {
-          return true;
-        }
-        const a = { x: x1, y: y1 };
-        const b = { x: x2, y: y2 };
-        const r1 = { x: rect.x1, y: rect.y1 };
-        const r2 = { x: rect.x2, y: rect.y1 };
-        const r3 = { x: rect.x2, y: rect.y2 };
-        const r4 = { x: rect.x1, y: rect.y2 };
-        return segIntersects(a, b, r1, r2)
-          || segIntersects(a, b, r2, r3)
-          || segIntersects(a, b, r3, r4)
-          || segIntersects(a, b, r4, r1);
+        // 端点在矩形内
+        if (pointInRect(x1, y1, rect) || pointInRect(x2, y2, rect)) return true;
+        const a = { x: x1, y: y1 }, b = { x: x2, y: y2 };
+        const r = [
+          { x: rect.x1, y: rect.y1 }, { x: rect.x2, y: rect.y1 },
+          { x: rect.x2, y: rect.y2 }, { x: rect.x1, y: rect.y2 }
+        ];
+        return segIntersects(a, b, r[0], r[1]) || segIntersects(a, b, r[1], r[2]) || segIntersects(a, b, r[2], r[3]) || segIntersects(a, b, r[3], r[0]);
       };
-      sourceAnchors.forEach((s) => {
-        targetAnchors.forEach((t) => {
-          const dx = t.x - s.x;
-          const dy = t.y - s.y;
-          if (dx === 0 && dy === 0) {
-            return;
-          }
-          const length = Math.hypot(dx, dy);
-          const intersects = allNodes.some((rect) => {
-            if (rect.id === source.id || rect.id === target.id) {
-              return false;
-            }
-            return segmentIntersectsRect(s.x, s.y, t.x, t.y, rect);
-          });
-          const score = length;
-          if (!intersects && score < bestClearScore) {
-            bestClearScore = score;
-            bestClearStart = { x: s.x, y: s.y };
-            bestClearEnd = { x: t.x, y: t.y };
-          }
-          if (score < bestScore) {
-            bestScore = score;
-            startX = s.x;
-            startY = s.y;
-            endX = t.x;
-            endY = t.y;
-          }
-        });
-      });
-      if (bestClearStart && bestClearEnd) {
-        const clearStart = bestClearStart as { x: number; y: number };
-        const clearEnd = bestClearEnd as { x: number; y: number };
-        startX = clearStart.x;
-        startY = clearStart.y;
-        endX = clearEnd.x;
-        endY = clearEnd.y;
+
+      let best: { s: { x: number; y: number }, t: { x: number; y: number }, dist: number } | null = null;
+      for (const { s, t } of anchorPairs) {
+        const dist = Math.hypot(t.x - s.x, t.y - s.y);
+        const blocked = allRects.some(rect => rect.id !== source.id && rect.id !== target.id && segmentIntersectsRect(s.x, s.y, t.x, t.y, rect));
+        if (!blocked && (!best || dist < best.dist)) {
+          best = { s, t, dist };
+        }
       }
 
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", `M ${startX} ${startY} L ${endX} ${endY}`);
-      path.setAttribute("class", "demo-connection");
-      path.setAttribute("marker-end", `url(#${this.arrowId})`);
-      if (target.status === "done") {
-        path.classList.add("is-done");
+      // 若无合法直线则不画（后续可扩展L型）
+      if (best) {
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", `M ${best.s.x} ${best.s.y} L ${best.t.x} ${best.t.y}`);
+        path.setAttribute("class", "demo-connection");
+        path.setAttribute("marker-end", `url(#${this.arrowId})`);
+        if (target.status === "done") path.classList.add("is-done");
+        path.dataset.edgeIndex = `${index}`;
+        this.connectionsLayer.appendChild(path);
       }
-      path.dataset.edgeIndex = `${index}`;
-      this.connectionsLayer.appendChild(path);
     });
 
     this.renderGuide();
@@ -1497,88 +1483,91 @@ export class DragCanvas {
     return settings;
   }
 
-  private buildSettingsHtml(node: DragNode, schema: SettingsField[]) {
-    if (!node.settings) {
-      return [];
+  // 新增: 支持 mapType/isDetour
+  private buildSettingsHtml(node: DragNode, schema: SettingsField[], opts?: { mapType?: string, isDetour?: boolean }) {
+    if (!node.settings) return [];
+    if (opts?.mapType === "Resource") return [];
+    if (node.blockId === "group") return this.buildGroupSettings(node);
+    if (opts?.isDetour && node.blockId === "sortie") {
+      return [
+        `<label class=\"checkbox\"><span>本点为迂回点，相关设置请在地图配置中调整</span></label>`,
+        ...schema.map(field => this.renderSettingField(node, field))
+      ];
     }
-    if (node.blockId === "group") {
-      return this.buildGroupSettings(node);
-    }
-    if (node.blockId === "sortie") {
-      return this.buildSortieSettings(node);
-    }
-    return schema.map((field) => {
-      const value = node.settings?.[field.key];
-      if (field.key === "startTime" && node.settings?.enableCondition !== true) {
-        return "";
-      }
-      if (field.type === "pair") {
-        const shipValue = node.settings?.[`${field.key}.ship`] as string | undefined;
-        const equipValue = node.settings?.[`${field.key}.equip`] as string | undefined;
-        const shipOptions = (field.options ?? [])
-          .map((option) => `<option ${shipValue === option ? "selected" : ""}>${option}</option>`)
-          .join("");
-        const equipOptions = ["装1", "装2", "装3", "装4", "装5", "装6"]
-          .map((option) => `<option ${equipValue === option ? "selected" : ""}>${option}</option>`)
-          .join("");
-        return `
-          <label class=\"pair\">
-            <span>船位${field.label}</span>
-            <div class=\"pair-fields\">
-              <select data-field=\"${field.key}.ship\">${shipOptions}</select>
-              <select data-field=\"${field.key}.equip\">${equipOptions}</select>
-            </div>
-          </label>
-        `;
-      }
-      if (field.type === "select") {
-        const options = (field.options ?? [])
-          .map((option) => `<option ${value === option ? "selected" : ""}>${option}</option>`)
-          .join("");
-        return `
-          <label>
-            <span>${field.label}</span>
-            <select data-field=\"${field.key}\">
-              ${options}
-            </select>
-          </label>
-        `;
-      }
-      if (field.type === "checkbox") {
-        const checked = value === true ? "checked" : "";
-        return `
-          <label class=\"checkbox\">
-            <span>${field.label}</span>
-            <input type=\"checkbox\" data-field=\"${field.key}\" ${checked} />
-          </label>
-        `;
-      }
-      if (field.key === "repeatCount") {
-        const textValue = typeof value === "string" ? value : String(value ?? "1");
-        return `
-        <label>
-          <span>${field.label}</span>
-          <input type=\"number\" min=\"1\" step=\"1\" data-field=\"${field.key}\" value=\"${textValue}\" />
+    if (node.blockId === "sortie") return this.buildSortieSettings(node);
+    return schema.map(field => this.renderSettingField(node, field));
+  }
+
+  // 新增：渲染单个设置项，兼容 buildSettingsHtml
+  private renderSettingField(node: DragNode, field: SettingsField): string {
+    const value = node.settings?.[field.key];
+    if (field.key === "startTime" && node.settings?.enableCondition !== true) return "";
+    if (field.type === "pair") {
+      const shipValue = node.settings?.[`${field.key}.ship`] as string | undefined;
+      const equipValue = node.settings?.[`${field.key}.equip`] as string | undefined;
+      const shipOptions = (field.options ?? [])
+        .map((option) => `<option ${shipValue === option ? "selected" : ""}>${option}</option>`)
+        .join("");
+      const equipOptions = ["装1", "装2", "装3", "装4", "装5", "装6"]
+        .map((option) => `<option ${equipValue === option ? "selected" : ""}>${option}</option>`)
+        .join("");
+      return `
+        <label class=\"pair\">
+          <span>船位${field.label}</span>
+          <div class=\"pair-fields\">
+            <select data-field=\"${field.key}.ship\">${shipOptions}</select>
+            <select data-field=\"${field.key}.equip\">${equipOptions}</select>
+          </div>
         </label>
       `;
-      }
-      if (field.key === "startTime") {
-        const textValue = typeof value === "string" ? value : "";
-        return `
-        <label>
-          <span>${field.label}</span>
-          <input type=\"time\" data-field=\"${field.key}\" value=\"${textValue}\" />
-        </label>
-      `;
-      }
-      const textValue = typeof value === "string" ? value : "";
+    }
+    if (field.type === "select") {
+      const options = (field.options ?? [])
+        .map((option) => `<option ${value === option ? "selected" : ""}>${option}</option>`)
+        .join("");
       return `
         <label>
           <span>${field.label}</span>
-          <input type=\"text\" data-field=\"${field.key}\" placeholder=\"${field.placeholder ?? ""}\" value=\"${textValue}\" />
+          <select data-field=\"${field.key}\">
+            ${options}
+          </select>
         </label>
       `;
-    });
+    }
+    if (field.type === "checkbox") {
+      const checked = value === true ? "checked" : "";
+      return `
+        <label class=\"checkbox\">
+          <span>${field.label}</span>
+          <input type=\"checkbox\" data-field=\"${field.key}\" ${checked} />
+        </label>
+      `;
+    }
+    if (field.key === "repeatCount") {
+      const textValue = typeof value === "string" ? value : String(value ?? "1");
+      return `
+      <label>
+        <span>${field.label}</span>
+        <input type=\"number\" min=\"1\" step=\"1\" data-field=\"${field.key}\" value=\"${textValue}\" />
+      </label>
+    `;
+    }
+    if (field.key === "startTime") {
+      const textValue = typeof value === "string" ? value : "";
+      return `
+      <label>
+        <span>${field.label}</span>
+        <input type=\"time\" data-field=\"${field.key}\" value=\"${textValue}\" />
+      </label>
+    `;
+    }
+    const textValue = typeof value === "string" ? value : "";
+    return `
+      <label>
+        <span>${field.label}</span>
+        <input type=\"text\" data-field=\"${field.key}\" placeholder=\"${field.placeholder ?? ""}\" value=\"${textValue}\" />
+      </label>
+    `;
   }
 
   private renderGroupChildren(node: DragNode) {
@@ -1917,7 +1906,8 @@ export class DragCanvas {
         if (!response.ok) {
           continue;
         }
-        this.mapData = (await response.json()) as Record<string, { position: number[]; next: string[] }>;
+        // 新格式：type/detour/night/next/pos，兼容旧position
+        this.mapData = await response.json();
         this.mapStage = fileName;
         loaded = true;
         break;
@@ -1941,23 +1931,35 @@ export class DragCanvas {
     if (!this.mapData) {
       return { nodes: [], edges: [] };
     }
-    const entries = Object.entries(this.mapData);
-    const xs = entries.map(([, data]) => data.position[0]);
-    const ys = entries.map(([, data]) => data.position[1]);
+    const entries: [string, MapPoint][] = Object.entries(this.mapData ?? {});
+    // 支持pos和position两种格式
+    const xs = entries.map(([, data]) => Array.isArray(data.pos) ? data.pos[0] : Array.isArray(data.position) ? data.position[0] : 0);
+    const ys = entries.map(([, data]) => Array.isArray(data.pos) ? data.pos[1] : Array.isArray(data.position) ? data.position[1] : 0);
     const minX = Math.min(...xs);
     const minY = Math.min(...ys);
     const padding = 80;
 
-    const mapSettings = (parentNode.settings?.mapPoints as Record<string, DragNode["settings"]> | undefined) ?? {};
     const nodes: DragNode[] = entries.map(([key, data]) => {
-      const baseSettings = mapSettings[key] ?? this.initNodeSettings("sortie") ?? {};
-      const settings: Record<string, unknown> = { ...baseSettings };
+      // 类型映射
+      let blockId = "sortie";
+      if (data.type === "Start") blockId = "start";
+      else if (data.type === "Boss") blockId = "sortie";
+      else if (data.type === "Resource") blockId = "resupply";
+      else if (data.type === "Normal") blockId = "sortie";
+      // 设置同步
+      const settings: Record<string, unknown> = {
+        detour: data.detour,
+        night: data.night,
+        battlePoint: key,
+      };
+      // 支持pos和position两种格式
+      const pos = Array.isArray(data.pos) ? data.pos : Array.isArray(data.position) ? data.position : [0, 0];
       return {
         id: `map_${key}`,
         label: key === "0" ? "出发点" : `${key}点`,
-        x: data.position[0] - minX + padding,
-        y: data.position[1] - minY + padding,
-        blockId: "sortie",
+        x: pos[0] - minX + padding,
+        y: pos[1] - minY + padding,
+        blockId,
         settings,
         mapKey: key
       };
@@ -1989,7 +1991,7 @@ export class DragCanvas {
     }
     const edges: DragEdge[] = [];
     entries.forEach(([key, data]) => {
-      data.next.forEach((next) => {
+      (data.next ?? []).forEach((next) => {
         edges.push({ from: `map_${key}`, to: `map_${next}` });
       });
     });
