@@ -1,0 +1,238 @@
+{
+  "Title": "7-4",
+  "Nodes": [
+    {
+      "NodeType": 4,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70401,
+      "Flag": "0",
+      "Position": {
+        "X": 1045,
+        "Y": 355
+      },
+      "NodeRouter": [
+        {
+          "Id": 70402
+        },
+        {
+          "Id": 70403
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70402,
+      "Flag": "A",
+      "Position": {
+        "X": 1010,
+        "Y": 505
+      },
+      "NodeRouter": [
+        {
+          "Id": 70404
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70404,
+      "Flag": "C",
+      "Position": {
+        "X": 920,
+        "Y": 625
+      },
+      "NodeRouter": [
+        {
+          "Id": 70405
+        },
+        {
+          "Id": 70407
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": true,
+      "NightAtk": false,
+      "Id": 70405,
+      "Flag": "D",
+      "Position": {
+        "X": 740,
+        "Y": 435
+      },
+      "NodeRouter": [
+        {
+          "Id": 70403
+        },
+        {
+          "Id": 70408
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70403,
+      "Flag": "B",
+      "Position": {
+        "X": 910,
+        "Y": 255
+      },
+      "NodeRouter": [
+        {
+          "Id": 70406
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70406,
+      "Flag": "E",
+      "Position": {
+        "X": 665,
+        "Y": 295
+      },
+      "NodeRouter": [
+        {
+          "Id": 70405
+        }
+      ]
+    },
+    {
+      "NodeType": 3,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70408,
+      "Flag": "G",
+      "Position": {
+        "X": 555,
+        "Y": 430
+      },
+      "NodeRouter": [
+        {
+          "Id": 70406
+        },
+        {
+          "Id": 70412
+        },
+        {
+          "Id": 70413
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70412,
+      "Flag": "K",
+      "Position": {
+        "X": 450,
+        "Y": 590
+      },
+      "NodeRouter": [
+        {
+          "Id": 70411
+        },
+        {
+          "Id": 70414
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70411,
+      "Flag": "J",
+      "Position": {
+        "X": 510,
+        "Y": 685
+      },
+      "NodeRouter": []
+    },
+    {
+      "NodeType": 2,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70414,
+      "Flag": "M",
+      "Position": {
+        "X": 235,
+        "Y": 345
+      },
+      "NodeRouter": []
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": true,
+      "NightAtk": false,
+      "Id": 70413,
+      "Flag": "L",
+      "Position": {
+        "X": 400,
+        "Y": 345
+      },
+      "NodeRouter": [
+        {
+          "Id": 70409
+        },
+        {
+          "Id": 70414
+        }
+      ]
+    },
+    {
+      "NodeType": 3,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70409,
+      "Flag": "H",
+      "Position": {
+        "X": 510,
+        "Y": 275
+      },
+      "NodeRouter": [
+        {
+          "Id": 70414
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70407,
+      "Flag": "F",
+      "Position": {
+        "X": 805,
+        "Y": 705
+      },
+      "NodeRouter": [
+        {
+          "Id": 70410
+        }
+      ]
+    },
+    {
+      "NodeType": 1,
+      "Roundabout": false,
+      "NightAtk": false,
+      "Id": 70410,
+      "Flag": "I",
+      "Position": {
+        "X": 635,
+        "Y": 745
+      },
+      "NodeRouter": []
+    }
+  ]
+}
