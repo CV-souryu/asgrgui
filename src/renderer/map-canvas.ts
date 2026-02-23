@@ -866,6 +866,36 @@ export class MapCanvas {
       return [autoHtml, emptyHtml].filter(Boolean);
     }
 
+    // 编队任务块设置渲染
+    if (node.blockId === "fleet") {
+      const fleetNo = node.settings?.fleetNo || "1";
+      // 第一行：编队选择
+      const fleetSelect = `<label><span>选择编队</span><select data-field="fleetNo">
+        <option value="1" ${fleetNo === "1" ? "selected" : ""}>1</option>
+        <option value="2" ${fleetNo === "2" ? "selected" : ""}>2</option>
+        <option value="3" ${fleetNo === "3" ? "selected" : ""}>3</option>
+        <option value="4" ${fleetNo === "4" ? "selected" : ""}>4</option>
+      </select></label>`;
+      // 6行舰船与装备设置按钮
+      const shipRows = [];
+      for (let i = 0; i < 6; i++) {
+        // 旗舰行数字用透明色占位，其他行显示数字
+        const shipLabel = i === 0
+          ? '<span style="display:inline-block;width:2em;text-align:right;color:transparent;">1</span>旗舰'
+          : `<span style="display:inline-block;width:2em;text-align:right;">${i + 1}</span>舰船${i + 1}`;
+        shipRows.push(`
+          <div class="fleet-row" style="display:flex;align-items:center;gap:8px;">
+            <span style="min-width:4.5em;">${shipLabel}</span>
+            <button class="fleet-ship-btn" data-ship-index="${i}" type="button">设置舰船</button>
+            <button class="fleet-equip-btn" data-ship-index="${i}" type="button">设置装备</button>
+          </div>
+        `);
+      }
+      // 提示文字
+      const tip = `<div class="fleet-tip">点击“设置舰船”可选择或调整该位置舰船，点击“设置装备”可配置该舰船携带的装备。</div>`;
+      return [fleetSelect, ...shipRows, tip];
+    }
+
     return schema.map(field => this.renderSettingField(node, field));
   }
 
@@ -1252,6 +1282,164 @@ export class MapCanvas {
         <span class="node-sub">${this.getNodeSummary(node)}</span>
         ${isSelected && hasSettings ? `<div class="node-settings">${settings.join("")}</div>` : ""}
       `;
+      // 编队弹窗逻辑
+      if (node.blockId === "fleet" && isSelected) {
+        const settingsDiv = el.querySelector(".node-settings");
+        if (settingsDiv) {
+          settingsDiv.addEventListener("click", (event) => {
+            const target = event.target as HTMLElement;
+            if (target.classList.contains("fleet-ship-btn")) {
+              const idx = Number(target.dataset.shipIndex);
+              showFleetDialog(`舰船设置`, `设置${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的详细属性。`);
+              event.stopPropagation();
+            } else if (target.classList.contains("fleet-equip-btn")) {
+              const idx = Number(target.dataset.shipIndex);
+              showFleetDialog(`装备设置`, `配置第${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的装备。`);
+              event.stopPropagation();
+            }
+          });
+        }
+      }
+      // 弹窗实现
+      function showFleetDialog(title: string, content: string) {
+        let dialog = document.querySelector(".fleet-dialog") as HTMLDivElement | null;
+        // 每个复选框单独一行，后续设置块默认隐藏
+        const filterContent = `
+          <form class="fleet-ship-form" style="display:flex;flex-direction:column;gap:4px;">
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="shipFilterEnable" /> 船型过滤</label></div>
+            <div class="ship-filter-section" style="display:none;margin-bottom:8px;">
+              <label>允许舰船：<input type="text" class="ship-allow-input field" placeholder="输入名称筛选" /></label>
+              <select class="ship-allow-select field" multiple size="4" style="margin-bottom:4px;color:#222;"></select>
+              <label>禁止舰船：<input type="text" class="ship-deny-input field" placeholder="输入名称筛选" /></label>
+              <select class="ship-deny-select field" multiple size="4" style="color:#222;"></select>
+            </div>
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="typeFilterEnable" /> 类型过滤</label></div>
+            <div class="type-filter-section" style="display:none;margin-bottom:8px;">
+              <label>允许类型：
+                <select class="type-allow-select field" multiple size="3" style="margin-bottom:4px;color:#222;">
+                  <option>全部</option><option>航母</option><option>轻母</option><option>装母</option><option>战列</option><option>航战</option><option>战巡</option><option>重巡</option><option>航巡</option><option>雷巡</option><option>轻巡</option><option>重炮</option><option>驱逐</option><option>导潜</option><option>潜艇</option><option>炮潜</option><option>补给</option><option>导驱</option><option>防驱</option><option>导巡</option><option>防巡</option><option>大巡</option><option>导战</option><option>其他</option>
+                </select>
+              </label>
+              <label>禁止类型：
+                <select class="type-deny-select field" multiple size="3" style="color:#222;">
+                  <option>全部</option><option>航母</option><option>轻母</option><option>装母</option><option>战列</option><option>航战</option><option>战巡</option><option>重巡</option><option>航巡</option><option>雷巡</option><option>轻巡</option><option>重炮</option><option>驱逐</option><option>导潜</option><option>潜艇</option><option>炮潜</option><option>补给</option><option>导驱</option><option>防驱</option><option>导巡</option><option>防巡</option><option>大巡</option><option>导战</option><option>其他</option>
+                </select>
+              </label>
+            </div>
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="nationFilterEnable" /> 国家过滤</label></div>
+            <div class="nation-filter-section" style="display:none;margin-bottom:8px;">
+              <label>允许国家：
+                <select class="nation-allow-select field" multiple size="2" style="margin-bottom:4px;color:#222;">
+                  <option>所有</option><option>C国</option><option>E国</option><option>F国</option><option>G国</option><option>I国</option><option>J国</option><option>S国</option><option>U国</option><option>其他</option>
+                </select>
+              </label>
+              <label>禁止国家：
+                <select class="nation-deny-select field" multiple size="2" style="color:#222;">
+                  <option>所有</option><option>C国</option><option>E国</option><option>F国</option><option>G国</option><option>I国</option><option>J国</option><option>S国</option><option>U国</option><option>其他</option>
+                </select>
+              </label>
+            </div>
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="levelFilterEnable" /> 等级过滤</label></div>
+            <div class="level-filter-section" style="display:none;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label>等级范围：</label>
+                <input type="number" min="1" max="110" value="1" class="field" style="width:60px;" />
+                <span>~</span>
+                <input type="number" min="1" max="110" value="110" class="field" style="width:60px;" />
+              </div>
+            </div>
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="hpFilterEnable" /> 血量过滤</label></div>
+            <div class="hp-filter-section" style="display:none;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <label>血量范围：</label>
+                <input type="number" min="0" max="100" value="0" class="field" style="width:60px;" />
+                <span>% ~</span>
+                <input type="number" min="0" max="100" value="100" class="field" style="width:60px;" />
+                <span>%</span>
+              </div>
+            </div>
+            <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="lockFilterEnable" /> 锁定过滤</label></div>
+            <div class="lock-filter-section" style="display:none;margin-bottom:8px;"></div>
+          </form>
+        `;
+        if (!dialog) {
+          dialog = document.createElement("div");
+          dialog.className = "fleet-dialog";
+          dialog.style.position = "fixed";
+          dialog.style.left = "50%";
+          dialog.style.top = "50%";
+          dialog.style.transform = "translate(-50%, -50%)";
+          dialog.style.zIndex = "9999";
+          dialog.style.background = "#fff";
+          dialog.style.border = "1px solid var(--border, #888)";
+          dialog.style.boxShadow = "0 4px 24px rgba(0,0,0,0.18)";
+          dialog.style.padding = "28px 36px";
+          dialog.style.minWidth = "400px";
+          dialog.style.borderRadius = "14px";
+          dialog.style.maxWidth = "90vw";
+          dialog.innerHTML = `
+            <div class="fleet-dialog-title" style="font-weight:bold;font-size:20px;margin-bottom:16px;letter-spacing:1px;">${title}</div>
+            <div class="fleet-dialog-content" style="margin-bottom:24px;max-height:60vh;overflow:auto;">${filterContent}</div>
+            <button class="fleet-dialog-close" style="padding:8px 28px;border-radius:8px;background:var(--accent,#3b82f6);color:#fff;border:none;font-size:15px;cursor:pointer;">关闭</button>
+          `;
+          document.body.appendChild(dialog);
+          dialog.querySelector(".fleet-dialog-close")?.addEventListener("click", () => {
+            dialog?.remove();
+          });
+        } else {
+          dialog.querySelector(".fleet-dialog-title")!.textContent = title;
+          dialog.querySelector(".fleet-dialog-content")!.innerHTML = filterContent;
+          dialog.style.display = "block";
+        }
+        // 交互：勾选后显示对应设置
+        const form = dialog.querySelector(".fleet-ship-form");
+        if (form) {
+          const pairs = [
+            ["shipFilterEnable", ".ship-filter-section"],
+            ["typeFilterEnable", ".type-filter-section"],
+            ["nationFilterEnable", ".nation-filter-section"],
+            ["levelFilterEnable", ".level-filter-section"],
+            ["hpFilterEnable", ".hp-filter-section"],
+            ["lockFilterEnable", ".lock-filter-section"],
+          ];
+          for (const [name, section] of pairs) {
+            const checkbox = form.querySelector(`input[name='${name}']`) as HTMLInputElement;
+            const sec = form.querySelector(section) as HTMLElement;
+            if (checkbox && sec) {
+              checkbox.addEventListener("change", () => {
+                sec.style.display = checkbox.checked ? "block" : "none";
+              });
+            }
+          }
+          // 允许/禁止下拉互斥逻辑
+          function setupMutualSelect(allowSel: HTMLSelectElement, denySel: HTMLSelectElement) {
+            allowSel.addEventListener("change", () => {
+              const allow = Array.from(allowSel.selectedOptions).map(o => o.value);
+              Array.from(denySel.options).forEach(opt => {
+                if (allow.includes(opt.value)) opt.selected = false;
+              });
+            });
+            denySel.addEventListener("change", () => {
+              const deny = Array.from(denySel.selectedOptions).map(o => o.value);
+              Array.from(allowSel.options).forEach(opt => {
+                if (deny.includes(opt.value)) opt.selected = false;
+              });
+            });
+          }
+          // 舰船
+          const shipAllow = form.querySelector('.ship-allow-select') as HTMLSelectElement;
+          const shipDeny = form.querySelector('.ship-deny-select') as HTMLSelectElement;
+          if (shipAllow && shipDeny) setupMutualSelect(shipAllow, shipDeny);
+          // 类型
+          const typeAllow = form.querySelector('.type-allow-select') as HTMLSelectElement;
+          const typeDeny = form.querySelector('.type-deny-select') as HTMLSelectElement;
+          if (typeAllow && typeDeny) setupMutualSelect(typeAllow, typeDeny);
+          // 国家
+          const nationAllow = form.querySelector('.nation-allow-select') as HTMLSelectElement;
+          const nationDeny = form.querySelector('.nation-deny-select') as HTMLSelectElement;
+          if (nationAllow && nationDeny) setupMutualSelect(nationAllow, nationDeny);
+        }
+      }
       // 补给任务块设置项动态显示
       if (node.blockId === "resupply" && isSelected) {
         const autoInput = el.querySelector("input[data-field='autoResupply']") as HTMLInputElement | null;
