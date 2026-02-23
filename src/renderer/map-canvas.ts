@@ -424,6 +424,287 @@ export class MapCanvas {
     return settings;
   }
 
+  // 连线路径计算相关方法
+  private calculateConnectionPath(
+    source: { id: string; x: number; y: number; width: number; height: number; cx: number; cy: number },
+    target: { id: string; x: number; y: number; width: number; height: number; cx: number; cy: number },
+    allNodes: Array<{ id: string; x: number; y: number; width: number; height: number; cx: number; cy: number }>
+  ): string {
+    // 计算理想斜率（从源中心到目标中心）
+    const dx = target.cx - source.cx;
+    const dy = target.cy - source.cy;
+    const idealSlope = dx !== 0 ? dy / dx : (dy > 0 ? Infinity : -Infinity);
+    const idealSlopeSign = Math.sign(idealSlope);
+
+    // 获取源节点的四个出口点
+    const sourcePorts = this.getNodePorts(source);
+    // 获取目标节点的四个入口点
+    const targetPorts = this.getNodePorts(target);
+
+    // 生成所有候选路径
+    const candidates: Array<{
+      path: string;
+      slope: number;
+      slopeDiff: number;
+      segments: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+    }> = [];
+
+    for (const sourcePort of sourcePorts) {
+      for (const targetPort of targetPorts) {
+        // 尝试直接连线
+        const directPath = this.tryDirectPath(sourcePort, targetPort, idealSlopeSign, allNodes, source.id, target.id);
+        if (directPath) {
+          candidates.push(directPath);
+        }
+
+        // 尝试折线路径
+        const bentPaths = this.tryBentPaths(sourcePort, targetPort, idealSlopeSign, allNodes, source.id, target.id);
+        candidates.push(...bentPaths);
+      }
+    }
+
+    if (candidates.length === 0) {
+      // 如果没有找到合适的路径，使用简单的直线路径
+      const defaultPort = sourcePorts.find(p => p.dir === 'right') || sourcePorts[0];
+      const defaultTarget = targetPorts.find(p => p.dir === 'left') || targetPorts[0];
+      return `M ${defaultPort.x} ${defaultPort.y} L ${defaultTarget.x} ${defaultTarget.y}`;
+    }
+
+    // 选择斜率最接近理想斜率的路径
+    candidates.sort((a, b) => a.slopeDiff - b.slopeDiff);
+    return candidates[0].path;
+  }
+
+  private getNodePorts(node: { x: number; y: number; width: number; height: number; cx: number; cy: number }) {
+    return [
+      { dir: 'right' as const, x: node.x + node.width, y: node.cy },
+      { dir: 'left' as const, x: node.x, y: node.cy },
+      { dir: 'bottom' as const, x: node.cx, y: node.y + node.height },
+      { dir: 'top' as const, x: node.cx, y: node.y }
+    ];
+  }
+
+  private tryDirectPath(
+    sourcePort: { dir: string; x: number; y: number },
+    targetPort: { dir: string; x: number; y: number },
+    idealSlopeSign: number,
+    allNodes: Array<{ id: string; x: number; y: number; width: number; height: number }>,
+    sourceId: string,
+    targetId: string
+  ): { path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> } | null {
+    const dx = targetPort.x - sourcePort.x;
+    const dy = targetPort.y - sourcePort.y;
+    
+    if (dx === 0 && dy === 0) return null;
+
+    const slope = dx !== 0 ? dy / dx : (dy > 0 ? Infinity : -Infinity);
+    const slopeSign = Math.sign(slope);
+
+    // 检查斜率正负性是否一致
+    if (idealSlopeSign !== 0 && slopeSign !== 0 && slopeSign !== idealSlopeSign) {
+      return null;
+    }
+
+    // 检查路径是否被其他节点遮挡
+    if (this.pathIntersectsNodes(sourcePort.x, sourcePort.y, targetPort.x, targetPort.y, allNodes, sourceId, targetId)) {
+      return null;
+    }
+
+    const path = `M ${sourcePort.x} ${sourcePort.y} L ${targetPort.x} ${targetPort.y}`;
+    const slopeDiff = Math.abs(slope - (isFinite(slope) ? slope : 0));
+
+    return {
+      path,
+      slope,
+      slopeDiff: Math.abs(slopeSign - idealSlopeSign) + slopeDiff * 0.001,
+      segments: [{ x1: sourcePort.x, y1: sourcePort.y, x2: targetPort.x, y2: targetPort.y }]
+    };
+  }
+
+  private tryBentPaths(
+    sourcePort: { dir: string; x: number; y: number },
+    targetPort: { dir: string; x: number; y: number },
+    idealSlopeSign: number,
+    allNodes: Array<{ id: string; x: number; y: number; width: number; height: number }>,
+    sourceId: string,
+    targetId: string
+  ): Array<{ path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> }> {
+    const results: Array<{ path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> }> = [];
+    
+    // 定义可能的折点位置
+    const offsets = [40, 80, 120, 160, 200];
+    
+    for (const offset of offsets) {
+      // 根据出口方向确定第一个折点的方向
+      let midX: number, midY: number;
+      
+      if (sourcePort.dir === 'right') {
+        midX = sourcePort.x + offset;
+        midY = sourcePort.y;
+      } else if (sourcePort.dir === 'left') {
+        midX = sourcePort.x - offset;
+        midY = sourcePort.y;
+      } else if (sourcePort.dir === 'bottom') {
+        midX = sourcePort.x;
+        midY = sourcePort.y + offset;
+      } else { // top
+        midX = sourcePort.x;
+        midY = sourcePort.y - offset;
+      }
+
+      // 创建两段折线
+      const segments = [
+        { x1: sourcePort.x, y1: sourcePort.y, x2: midX, y2: midY },
+        { x1: midX, y1: midY, x2: targetPort.x, y2: targetPort.y }
+      ];
+
+      // 检查每段是否被遮挡
+      let blocked = false;
+      for (const seg of segments) {
+        if (this.pathIntersectsNodes(seg.x1, seg.y1, seg.x2, seg.y2, allNodes, sourceId, targetId)) {
+          blocked = true;
+          break;
+        }
+      }
+
+      if (!blocked) {
+        // 计算整体斜率
+        const dx = targetPort.x - sourcePort.x;
+        const dy = targetPort.y - sourcePort.y;
+        const slope = dx !== 0 ? dy / dx : (dy > 0 ? Infinity : -Infinity);
+        const slopeSign = Math.sign(slope);
+
+        // 只接受斜率正负性一致的路径
+        if (idealSlopeSign === 0 || slopeSign === 0 || slopeSign === idealSlopeSign) {
+          const path = `M ${sourcePort.x} ${sourcePort.y} L ${midX} ${midY} L ${targetPort.x} ${targetPort.y}`;
+          results.push({
+            path,
+            slope,
+            slopeDiff: Math.abs(slopeSign - idealSlopeSign) + Math.abs(slope) * 0.001 + offset * 0.0001,
+            segments
+          });
+        }
+      }
+
+      // 尝试另一种折线方式（先转向再直线连接）
+      let midX2: number, midY2: number;
+      
+      if (targetPort.dir === 'right') {
+        midX2 = targetPort.x + offset;
+        midY2 = targetPort.y;
+      } else if (targetPort.dir === 'left') {
+        midX2 = targetPort.x - offset;
+        midY2 = targetPort.y;
+      } else if (targetPort.dir === 'bottom') {
+        midX2 = targetPort.x;
+        midY2 = targetPort.y + offset;
+      } else { // top
+        midX2 = targetPort.x;
+        midY2 = targetPort.y - offset;
+      }
+
+      // 三段折线
+      const segments3 = [
+        { x1: sourcePort.x, y1: sourcePort.y, x2: midX, y2: midY },
+        { x1: midX, y1: midY, x2: midX2, y2: midY2 },
+        { x1: midX2, y1: midY2, x2: targetPort.x, y2: targetPort.y }
+      ];
+
+      blocked = false;
+      for (const seg of segments3) {
+        if (this.pathIntersectsNodes(seg.x1, seg.y1, seg.x2, seg.y2, allNodes, sourceId, targetId)) {
+          blocked = true;
+          break;
+        }
+      }
+
+      if (!blocked) {
+        const dx = targetPort.x - sourcePort.x;
+        const dy = targetPort.y - sourcePort.y;
+        const slope = dx !== 0 ? dy / dx : (dy > 0 ? Infinity : -Infinity);
+        const slopeSign = Math.sign(slope);
+
+        if (idealSlopeSign === 0 || slopeSign === 0 || slopeSign === idealSlopeSign) {
+          const path = `M ${sourcePort.x} ${sourcePort.y} L ${midX} ${midY} L ${midX2} ${midY2} L ${targetPort.x} ${targetPort.y}`;
+          results.push({
+            path,
+            slope,
+            slopeDiff: Math.abs(slopeSign - idealSlopeSign) + Math.abs(slope) * 0.001 + offset * 0.0002,
+            segments: segments3
+          });
+        }
+      }
+    }
+
+    return results;
+  }
+
+  private pathIntersectsNodes(
+    x1: number, y1: number, x2: number, y2: number,
+    allNodes: Array<{ id: string; x: number; y: number; width: number; height: number }>,
+    sourceId: string,
+    targetId: string
+  ): boolean {
+    const padding = 4; // 给节点边缘留一点空间
+
+    for (const node of allNodes) {
+      if (node.id === sourceId || node.id === targetId) continue;
+
+      // 检查线段是否与节点矩形相交
+      if (this.lineIntersectsRect(x1, y1, x2, y2, 
+          node.x - padding, node.y - padding, 
+          node.x + node.width + padding, node.y + node.height + padding)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private lineIntersectsRect(
+    x1: number, y1: number, x2: number, y2: number,
+    rx1: number, ry1: number, rx2: number, ry2: number
+  ): boolean {
+    // Cohen-Sutherland 算法的简化版本
+    // 检查线段是否穿过矩形
+
+    // 首先检查端点是否在矩形内
+    if ((x1 > rx1 && x1 < rx2 && y1 > ry1 && y1 < ry2) ||
+        (x2 > rx1 && x2 < rx2 && y2 > ry1 && y2 < ry2)) {
+      return true;
+    }
+
+    // 检查线段是否与矩形的四条边相交
+    const edges = [
+      { x1: rx1, y1: ry1, x2: rx2, y2: ry1 }, // top
+      { x1: rx1, y1: ry2, x2: rx2, y2: ry2 }, // bottom
+      { x1: rx1, y1: ry1, x2: rx1, y2: ry2 }, // left
+      { x1: rx2, y1: ry1, x2: rx2, y2: ry2 }  // right
+    ];
+
+    for (const edge of edges) {
+      if (this.linesIntersect(x1, y1, x2, y2, edge.x1, edge.y1, edge.x2, edge.y2)) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  private linesIntersect(
+    x1: number, y1: number, x2: number, y2: number,
+    x3: number, y3: number, x4: number, y4: number
+  ): boolean {
+    // 使用参数方程求解交点
+    const denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
+    if (Math.abs(denom) < 0.0001) return false; // 平行线
+
+    const t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom;
+    const u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / denom;
+
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1;
+  }
+
   private centerMap() {
     if (this.nodes.length === 0) return;
     const bounds = this.nodes.reduce(
@@ -1024,25 +1305,34 @@ export class MapCanvas {
     defs.appendChild(marker);
     this.connectionsLayer.appendChild(defs);
 
+    // 获取所有节点的边界框
+    const getBaseSize = (blockId?: string) => {
+      const width = blockId === "sortie" ? 96 : blockId === "fleet" || blockId === "resupply" ? 110 : this.options.nodeWidth;
+      return { width, height: this.options.nodeHeight };
+    };
+
+    const nodeRects = this.nodes.map((node) => {
+      const size = getBaseSize(node.blockId);
+      return {
+        id: node.id,
+        x: node.x,
+        y: node.y,
+        width: size.width,
+        height: size.height,
+        cx: node.x + size.width / 2,
+        cy: node.y + size.height / 2
+      };
+    });
+
     this.edges.forEach((edge) => {
-      const source = this.nodes.find((node) => node.id === edge.from);
-      const target = this.nodes.find((node) => node.id === edge.to);
+      const source = nodeRects.find((n) => n.id === edge.from);
+      const target = nodeRects.find((n) => n.id === edge.to);
       if (!source || !target) return;
 
-      // 地图画布使用固定的基础尺寸计算连线位置，不受节点选中状态影响
-      const getBaseSize = (blockId?: string) => {
-        const width = blockId === "sortie" ? 96 : blockId === "fleet" || blockId === "resupply" ? 110 : this.options.nodeWidth;
-        return { width, height: this.options.nodeHeight };
-      };
-      const sourceSize = getBaseSize(source.blockId);
-      const targetSize = getBaseSize(target.blockId);
-      const startX = source.x + sourceSize.width;
-      const startY = source.y + sourceSize.height / 2;
-      const endX = target.x;
-      const endY = target.y + targetSize.height / 2;
-
+      const pathData = this.calculateConnectionPath(source, target, nodeRects);
+      
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", `M ${startX} ${startY} L ${endX} ${endY}`);
+      path.setAttribute("d", pathData);
       path.setAttribute("class", "demo-connection");
       path.setAttribute("marker-end", `url(#${this.arrowId})`);
       this.connectionsLayer.appendChild(path);
