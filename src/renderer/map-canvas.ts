@@ -1,0 +1,884 @@
+import type {
+  DragEdge,
+  DragNode,
+  MapCanvasOptions,
+  MapData,
+  MapPoint,
+  SettingsField
+} from "./types";
+
+// 地图节点设置持久化回调类型
+type PersistCallback = (mapKey: string, settings: Record<string, unknown>) => void;
+
+export class MapCanvas {
+  private host: HTMLElement;
+  private options: MapCanvasOptions;
+  private nodesLayer: HTMLDivElement;
+  private connectionsLayer: SVGSVGElement;
+  private nodes: DragNode[] = [];
+  private edges: DragEdge[] = [];
+  private activeNodeId: string | null = null;
+  private mapData: MapData | null = null;
+  private mapStage: string | null = null;
+  private nodeSizes = new Map<string, { width: number; height: number; labelWidth: number }>();
+  private measuredSizes = new Map<string, { width: number; height: number; labelWidth: number }>();
+  private panX = 0;
+  private panY = 0;
+  private zoom = 1;
+  private isPanning = false;
+  private panStartX = 0;
+  private panStartY = 0;
+  private arrowId = `arrow-${Math.random().toString(16).slice(2)}`;
+  private persistCallback: PersistCallback | null = null;
+  private exitCallback: (() => void) | null = null;
+  private breadcrumb: HTMLDivElement;
+  private stageName = "";
+  private fleetNode: DragNode | null = null;
+  private resupplyNode: DragNode | null = null;
+
+  constructor(host: HTMLElement, options: MapCanvasOptions) {
+    this.host = host;
+    this.options = options;
+
+    this.host.classList.add("demo-canvas");
+
+    this.breadcrumb = document.createElement("div");
+    this.breadcrumb.className = "canvas-breadcrumb";
+    this.host.appendChild(this.breadcrumb);
+
+    this.connectionsLayer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    this.connectionsLayer.classList.add("demo-connections");
+    this.nodesLayer = document.createElement("div");
+    this.nodesLayer.classList.add("demo-nodes");
+
+    this.host.appendChild(this.connectionsLayer);
+    this.host.appendChild(this.nodesLayer);
+
+    this.init();
+  }
+
+  private init() {
+    this.host.addEventListener("click", this.handleCanvasClick);
+    this.host.addEventListener("mousedown", this.handlePanStart);
+    window.addEventListener("mousemove", this.handlePanMove);
+    window.addEventListener("mouseup", this.handlePanEnd);
+    this.host.addEventListener("wheel", this.handleZoom, { passive: false });
+  }
+
+  public setPersistCallback(callback: PersistCallback) {
+    this.persistCallback = callback;
+  }
+
+  public setExitCallback(callback: () => void) {
+    this.exitCallback = callback;
+  }
+
+  public async loadMap(stageName: string, savedSettings?: Record<string, DragNode["settings"]>) {
+    const trimmed = stageName.trim();
+    if (!trimmed) {
+      this.mapData = null;
+      this.mapStage = null;
+      this.nodes = [];
+      this.edges = [];
+      this.render();
+      return;
+    }
+    this.stageName = trimmed;
+    const fileName = trimmed.endsWith(".json") ? trimmed : `${trimmed}.json`;
+    if (this.mapStage === fileName) {
+      return;
+    }
+    try {
+      const url = `/maps/${fileName}`;
+      const response = await fetch(url);
+      if (!response.ok) {
+        this.mapData = null;
+        this.mapStage = null;
+        console.warn(`Failed to load map: ${fileName}, status: ${response.status}`);
+        this.nodes = [];
+        this.edges = [];
+        this.render();
+        return;
+      }
+      this.mapData = await response.json();
+      this.mapStage = fileName;
+      this.buildMapNodes(savedSettings);
+      this.updateBreadcrumb();
+      this.render();
+      this.centerMap();
+    } catch (e) {
+      this.mapData = null;
+      this.mapStage = null;
+      console.error('loadMap error:', e);
+      this.nodes = [];
+      this.edges = [];
+      this.render();
+    }
+  }
+
+  private buildMapNodes(savedSettings?: Record<string, DragNode["settings"]>) {
+    if (!this.mapData) {
+      this.nodes = [];
+      this.edges = [];
+      return;
+    }
+
+    const entries: [string, MapPoint][] = Object.entries(this.mapData);
+    const xs = entries.map(([, data]) => Array.isArray(data.pos) ? data.pos[0] : Array.isArray(data.position) ? data.position[0] : 0);
+    const ys = entries.map(([, data]) => Array.isArray(data.pos) ? data.pos[1] : Array.isArray(data.position) ? data.position[1] : 0);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    const padding = 80;
+
+    // 创建地图节点
+    this.nodes = entries.map(([key, data]) => {
+      let blockId = "sortie";
+      if (data.type === "Start") blockId = "start";
+      else if (data.type === "Boss") blockId = "sortie";
+      else if (data.type === "Resource") blockId = "resupply";
+      else if (data.type === "Normal") blockId = "sortie";
+
+      // 使用保存的设置或初始化默认设置
+      const settings = savedSettings?.[key] ?? this.initNodeSettings(blockId, data);
+      const pos = Array.isArray(data.pos) ? data.pos : Array.isArray(data.position) ? data.position : [0, 0];
+
+      return {
+        id: `map_${key}`,
+        label: key === "0" ? "出发点" : `${key}点`,
+        x: pos[0] - minX + padding,
+        y: pos[1] - minY + padding,
+        blockId,
+        settings,
+        mapKey: key,
+        locked: true // 锁定位置和基本属性
+      } as DragNode;
+    });
+
+    // 缩放处理
+    const mapOnly = this.nodes.filter((node) => node.mapKey);
+    if (mapOnly.length > 1) {
+      const bounds = mapOnly.reduce(
+        (acc, node) => ({
+          minX: Math.min(acc.minX, node.x),
+          minY: Math.min(acc.minY, node.y),
+          maxX: Math.max(acc.maxX, node.x),
+          maxY: Math.max(acc.maxY, node.y)
+        }),
+        { minX: Number.POSITIVE_INFINITY, minY: Number.POSITIVE_INFINITY, maxX: Number.NEGATIVE_INFINITY, maxY: Number.NEGATIVE_INFINITY }
+      );
+      const width = Math.max(1, bounds.maxX - bounds.minX);
+      const height = Math.max(1, bounds.maxY - bounds.minY);
+      const areaPerNode = (width * height) / mapOnly.length;
+      const targetAreaPerNode = 9000;
+      const scale = Math.min(1.6, Math.max(1, Math.sqrt(targetAreaPerNode / areaPerNode)));
+      if (scale > 1.01) {
+        const centerX = (bounds.minX + bounds.maxX) / 2;
+        const centerY = (bounds.minY + bounds.maxY) / 2;
+        mapOnly.forEach((node) => {
+          node.x = centerX + (node.x - centerX) * scale;
+          node.y = centerY + (node.y - centerY) * scale;
+        });
+      }
+    }
+
+    // 创建边
+    this.edges = [];
+    entries.forEach(([key, data]) => {
+      (data.next ?? []).forEach((next) => {
+        this.edges.push({ from: `map_${key}`, to: `map_${next}` });
+      });
+    });
+
+    // 添加编队和补给节点
+    const zeroNode = this.nodes.find((node) => node.mapKey === "0");
+    if (zeroNode) {
+      const { fleetNode, resupplyNode } = this.placeFleetAndResupply(zeroNode);
+      this.fleetNode = fleetNode;
+      this.resupplyNode = resupplyNode;
+      this.nodes.push(fleetNode, resupplyNode);
+      this.edges.push({ from: fleetNode.id, to: resupplyNode.id });
+      this.edges.push({ from: resupplyNode.id, to: zeroNode.id });
+    }
+  }
+
+  private placeFleetAndResupply(zeroNode: DragNode) {
+    const gap = 24;
+    const nodeHeight = this.options.nodeHeight;
+    const getBaseWidth = (blockId?: string) => {
+      if (blockId === "sortie") return 110;
+      if (blockId === "fleet" || blockId === "resupply" || blockId === "return-port") return 120;
+      return this.options.nodeWidth;
+    };
+
+    const mapNodes = this.nodes.filter((node) => node.mapKey);
+    const mapRects = mapNodes.map((node) => {
+      const width = getBaseWidth(node.blockId);
+      return { x1: node.x, y1: node.y, x2: node.x + width, y2: node.y + nodeHeight };
+    });
+    const bounds = mapRects.reduce(
+      (acc, rect) => ({
+        minX: Math.min(acc.minX, rect.x1),
+        minY: Math.min(acc.minY, rect.y1),
+        maxX: Math.max(acc.maxX, rect.x2),
+        maxY: Math.max(acc.maxY, rect.y2)
+      }),
+      { minX: Number.POSITIVE_INFINITY, minY: Number.POSITIVE_INFINITY, maxX: Number.NEGATIVE_INFINITY, maxY: Number.NEGATIVE_INFINITY }
+    );
+
+    const toCenter = (x: number, y: number, width: number) => ({
+      x: x + width / 2,
+      y: y + nodeHeight / 2
+    });
+    const segment = (from: DragNode, to: DragNode) => {
+      const fromWidth = getBaseWidth(from.blockId);
+      const toWidth = getBaseWidth(to.blockId);
+      const a = toCenter(from.x, from.y, fromWidth);
+      const b = toCenter(to.x, to.y, toWidth);
+      return { a, b };
+    };
+    const existingSegments = this.edges
+      .map((edge) => {
+        const from = this.nodes.find((node) => node.id === edge.from);
+        const to = this.nodes.find((node) => node.id === edge.to);
+        if (!from || !to) return null;
+        return segment(from, to);
+      })
+      .filter((seg): seg is { a: { x: number; y: number }; b: { x: number; y: number } } => !!seg);
+
+    const rectIntersects = (a: { x1: number; y1: number; x2: number; y2: number }, b: { x1: number; y1: number; x2: number; y2: number }) => {
+      return !(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2);
+    };
+
+    const orientation = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) => {
+      const val = (q.y - p.y) * (r.x - q.x) - (q.x - p.x) * (r.y - q.y);
+      if (val === 0) return 0;
+      return val > 0 ? 1 : 2;
+    };
+    const onSegment = (p: { x: number; y: number }, q: { x: number; y: number }, r: { x: number; y: number }) => {
+      return q.x <= Math.max(p.x, r.x) && q.x >= Math.min(p.x, r.x) && q.y <= Math.max(p.y, r.y) && q.y >= Math.min(p.y, r.y);
+    };
+    const segmentsIntersect = (s1: { a: { x: number; y: number }; b: { x: number; y: number } }, s2: { a: { x: number; y: number }; b: { x: number; y: number } }) => {
+      const o1 = orientation(s1.a, s1.b, s2.a);
+      const o2 = orientation(s1.a, s1.b, s2.b);
+      const o3 = orientation(s2.a, s2.b, s1.a);
+      const o4 = orientation(s2.a, s2.b, s1.b);
+      if (o1 !== o2 && o3 !== o4) return true;
+      if (o1 === 0 && onSegment(s1.a, s2.a, s1.b)) return true;
+      if (o2 === 0 && onSegment(s1.a, s2.b, s1.b)) return true;
+      if (o3 === 0 && onSegment(s2.a, s1.a, s2.b)) return true;
+      if (o4 === 0 && onSegment(s2.a, s1.b, s2.b)) return true;
+      return false;
+    };
+
+    const boundsRect = { x1: bounds.minX, y1: bounds.minY, x2: bounds.maxX, y2: bounds.maxY };
+    const fleetWidth = getBaseWidth("fleet");
+    const resupplyWidth = getBaseWidth("resupply");
+    const padding = 80;
+    const laneOffsets = [0, -60, 60, -120, 120, -180, 180];
+    const candidates: Array<{ fleet: { x: number; y: number }; resupply: { x: number; y: number }; score: number }> = [];
+
+    const scoreCandidate = (fleetPos: { x: number; y: number }, resupplyPos: { x: number; y: number }) => {
+      const fleetRect = { x1: fleetPos.x, y1: fleetPos.y, x2: fleetPos.x + fleetWidth, y2: fleetPos.y + nodeHeight };
+      const resupplyRect = { x1: resupplyPos.x, y1: resupplyPos.y, x2: resupplyPos.x + resupplyWidth, y2: resupplyPos.y + nodeHeight };
+      let overlapCount = 0;
+      mapRects.forEach((rect) => {
+        if (rectIntersects(rect, fleetRect) || rectIntersects(rect, resupplyRect)) overlapCount += 1;
+      });
+      let insideCount = 0;
+      if (rectIntersects(boundsRect, fleetRect)) insideCount += 1;
+      if (rectIntersects(boundsRect, resupplyRect)) insideCount += 1;
+      const fleetNode: DragNode = { id: "map_fleet", label: "编队", x: fleetPos.x, y: fleetPos.y, blockId: "fleet" };
+      const resupplyNode: DragNode = { id: "map_resupply", label: "补给", x: resupplyPos.x, y: resupplyPos.y, blockId: "resupply" };
+      const newSegments = [segment(fleetNode, resupplyNode), segment(resupplyNode, zeroNode)];
+      let intersectCount = 0;
+      newSegments.forEach((seg) => {
+        existingSegments.forEach((existing) => {
+          if (segmentsIntersect(seg, existing)) intersectCount += 1;
+        });
+      });
+      const zeroWidth = getBaseWidth(zeroNode.blockId);
+      const zeroCenter = toCenter(zeroNode.x, zeroNode.y, zeroWidth);
+      const resupplyCenter = toCenter(resupplyPos.x, resupplyPos.y, resupplyWidth);
+      const dist = Math.hypot(resupplyCenter.x - zeroCenter.x, resupplyCenter.y - zeroCenter.y);
+      return overlapCount * 10000 + insideCount * 2000 + intersectCount * 100 + dist * 0.1;
+    };
+
+    const pushCandidate = (fleetPos: { x: number; y: number }, resupplyPos: { x: number; y: number }) => {
+      const score = scoreCandidate(fleetPos, resupplyPos);
+      candidates.push({ fleet: fleetPos, resupply: resupplyPos, score });
+    };
+
+    laneOffsets.forEach((offset) => {
+      const leftResupplyX = bounds.minX - padding - resupplyWidth;
+      const leftResupplyY = zeroNode.y + offset;
+      pushCandidate({ x: leftResupplyX - gap - fleetWidth, y: leftResupplyY }, { x: leftResupplyX, y: leftResupplyY });
+
+      const rightResupplyX = bounds.maxX + padding;
+      const rightResupplyY = zeroNode.y + offset;
+      pushCandidate({ x: rightResupplyX + resupplyWidth + gap, y: rightResupplyY }, { x: rightResupplyX, y: rightResupplyY });
+
+      const topResupplyX = zeroNode.x + offset;
+      const topResupplyY = bounds.minY - padding - nodeHeight;
+      pushCandidate({ x: topResupplyX, y: topResupplyY - gap - nodeHeight }, { x: topResupplyX, y: topResupplyY });
+
+      const bottomResupplyX = zeroNode.x + offset;
+      const bottomResupplyY = bounds.maxY + padding;
+      pushCandidate({ x: bottomResupplyX, y: bottomResupplyY + nodeHeight + gap }, { x: bottomResupplyX, y: bottomResupplyY });
+    });
+
+    candidates.sort((a, b) => a.score - b.score);
+    const best = candidates[0];
+    const fleetNode: DragNode = {
+      id: "map_fleet",
+      label: "编队",
+      x: best.fleet.x,
+      y: best.fleet.y,
+      blockId: "fleet",
+      settings: this.initNodeSettings("fleet"),
+      locked: true
+    };
+    const resupplyNode: DragNode = {
+      id: "map_resupply",
+      label: "补给",
+      x: best.resupply.x,
+      y: best.resupply.y,
+      blockId: "resupply",
+      settings: this.initNodeSettings("resupply"),
+      locked: true
+    };
+    return { fleetNode, resupplyNode };
+  }
+
+  private initNodeSettings(blockId?: string, data?: MapPoint): Record<string, unknown> {
+    const settings: Record<string, unknown> = {};
+    if (blockId === "sortie" && data) {
+      settings.detour = data.detour ?? false;
+      settings.night = data.night ?? false;
+      settings.battlePoint = "";
+      settings.formation = "";
+      settings.enemyDetect = false;
+      settings.enemyThreshold = "0";
+      settings.enemyConditions = [];
+      settings.enemyAction = "撤退";
+      settings.detourFailAction = "退出游戏";
+      settings.remoteSupport = false;
+    } else if (blockId === "fleet") {
+      settings.fleetNo = "1";
+    }
+    return settings;
+  }
+
+  private centerMap() {
+    if (this.nodes.length === 0) return;
+    const bounds = this.nodes.reduce(
+      (acc, node) => {
+        const size = this.getNodeSize(node.id);
+        return {
+          minX: Math.min(acc.minX, node.x),
+          minY: Math.min(acc.minY, node.y),
+          maxX: Math.max(acc.maxX, node.x + size.width),
+          maxY: Math.max(acc.maxY, node.y + size.height)
+        };
+      },
+      { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
+    );
+    const centerX = (bounds.minX + bounds.maxX) / 2;
+    const centerY = (bounds.minY + bounds.maxY) / 2;
+    const rect = this.host.getBoundingClientRect();
+    this.panX = rect.width / 2 - centerX * this.zoom;
+    this.panY = rect.height / 2 - centerY * this.zoom;
+    this.applyViewport();
+  }
+
+  private applyViewport() {
+    const transform = `translate(${this.panX}px, ${this.panY}px) scale(${this.zoom})`;
+    this.nodesLayer.style.transform = transform;
+    this.connectionsLayer.style.transform = transform;
+  }
+
+  private handleCanvasClick = (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".demo-node")) return;
+    if (this.activeNodeId) {
+      this.activeNodeId = null;
+      this.render();
+    }
+  };
+
+  private handlePanStart = (event: MouseEvent) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".demo-node")) return;
+    this.isPanning = true;
+    this.panStartX = event.clientX - this.panX;
+    this.panStartY = event.clientY - this.panY;
+    this.host.classList.add("is-panning");
+  };
+
+  private handlePanMove = (event: MouseEvent) => {
+    if (!this.isPanning) return;
+    this.panX = event.clientX - this.panStartX;
+    this.panY = event.clientY - this.panStartY;
+    this.applyViewport();
+  };
+
+  private handlePanEnd = () => {
+    if (!this.isPanning) return;
+    this.isPanning = false;
+    this.host.classList.remove("is-panning");
+  };
+
+  private handleZoom = (event: WheelEvent) => {
+    event.preventDefault();
+    const direction = event.deltaY > 0 ? -1 : 1;
+    const factor = direction > 0 ? 1.1 : 0.9;
+    const nextZoom = Math.min(2, Math.max(0.5, this.zoom * factor));
+    const rect = this.host.getBoundingClientRect();
+    const worldX = (event.clientX - rect.left - this.panX) / this.zoom;
+    const worldY = (event.clientY - rect.top - this.panY) / this.zoom;
+    this.zoom = nextZoom;
+    this.panX = event.clientX - rect.left - worldX * this.zoom;
+    this.panY = event.clientY - rect.top - worldY * this.zoom;
+    this.applyViewport();
+  };
+
+  private getNodeSize(nodeId: string) {
+    const measured = this.measuredSizes.get(nodeId);
+    const computed = this.nodeSizes.get(nodeId);
+    if (nodeId !== this.activeNodeId && computed) return computed;
+    if (measured && computed) return measured;
+    return measured ?? computed ?? { width: this.options.nodeWidth, height: this.options.nodeHeight, labelWidth: 64 };
+  }
+
+  private calcNodeSize(schema: SettingsField[], isExpanded: boolean) {
+    if (!isExpanded || schema.length === 0) {
+      return { width: this.options.nodeWidth, height: this.options.nodeHeight, labelWidth: 64 };
+    }
+    const maxLabelChars = Math.max(...schema.map((field) => field.label.length));
+    const labelWidth = Math.max(64, maxLabelChars * 8 + 8);
+    const inputWidth = 140;
+    const padding = 24;
+    const width = Math.max(this.options.nodeWidth, labelWidth + 8 + inputWidth + padding);
+    const rowHeight = 24;
+    const rowGap = 6;
+    const settingsHeight = schema.length * rowHeight + Math.max(0, schema.length - 1) * rowGap + 22;
+    const height = this.options.nodeHeight + settingsHeight + 8;
+    return { width, height, labelWidth };
+  }
+
+  private getSettingsSchema(blockId?: string, isDetour?: boolean): SettingsField[] {
+    // 资源点没有设置
+    if (blockId === "resupply") return [];
+    // 迂回点的战斗节点只有阵型设置
+    if (isDetour && blockId === "sortie") {
+      return [
+        { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] }
+      ];
+    }
+    switch (blockId) {
+      case "sortie":
+        return [
+          { key: "enemyDetect", label: "敌方阵容检测", type: "checkbox" },
+          { key: "enemyThreshold", label: "触发条件数", type: "text", placeholder: "0" },
+          { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] }
+        ];
+      case "fleet":
+        return [
+          { key: "fleetNo", label: "编队", type: "select", options: ["1", "2", "3", "4"] }
+        ];
+      case "start":
+      default:
+        return [];
+    }
+  }
+
+  private buildSettingsHtml(node: DragNode): string[] {
+    const isDetour = node.settings?.detour === true;
+    const schema = this.getSettingsSchema(node.blockId, isDetour);
+    if (schema.length === 0) return [];
+
+    if (node.blockId === "sortie") {
+      return this.buildSortieSettings(node, isDetour);
+    }
+
+    return schema.map(field => this.renderSettingField(node, field));
+  }
+
+  private renderSettingField(node: DragNode, field: SettingsField): string {
+    const value = node.settings?.[field.key];
+    if (field.type === "select") {
+      const options = (field.options ?? [])
+        .map((option) => `<option ${value === option ? "selected" : ""}>${option}</option>`)
+        .join("");
+      return `
+        <label>
+          <span>${field.label}</span>
+          <select data-field="${field.key}">
+            ${options}
+          </select>
+        </label>
+      `;
+    }
+    if (field.type === "checkbox") {
+      const checked = value === true ? "checked" : "";
+      return `
+        <label class="checkbox">
+          <span>${field.label}</span>
+          <input type="checkbox" data-field="${field.key}" ${checked} />
+        </label>
+      `;
+    }
+    const textValue = typeof value === "string" ? value : "";
+    return `
+      <label>
+        <span>${field.label}</span>
+        <input type="text" data-field="${field.key}" placeholder="${field.placeholder ?? ""}" value="${textValue}" />
+      </label>
+    `;
+  }
+
+  private buildSortieSettings(node: DragNode, isDetour: boolean): string[] {
+    const enemyDetect = node.settings?.enemyDetect === true;
+    const enemyThreshold = (node.settings?.enemyThreshold as string) ?? "0";
+    const conditions = this.getEnemyConditions(node);
+    const enemyAction = (node.settings?.enemyAction as string) ?? "撤退";
+    const detourFailAction = (node.settings?.detourFailAction as string) ?? "退出游戏";
+    const formation = node.settings?.formation as string | undefined;
+    const remoteSupport = node.settings?.remoteSupport === true;
+    const formationOptions = ["单纵", "复纵", "轮形", "梯形", "单横"]
+      .map((option) => `<option ${formation === option ? "selected" : ""}>${option}</option>`)
+      .join("");
+
+    if (isDetour) {
+      return [
+        `<label class="checkbox"><span>本点为迂回点</span></label>`,
+        `<label><span>战斗阵型</span><select data-field="formation">${formationOptions}</select></label>`
+      ];
+    }
+
+    const enemySection = enemyDetect
+      ? `
+        <label>
+          <span>触发条件数</span>
+          <div class="enemy-threshold">
+            <input type="number" min="0" step="1" data-field="enemyThreshold" value="${enemyThreshold}" />
+            <button class="enemy-add" type="button">+</button>
+          </div>
+        </label>
+        <div class="enemy-conditions">
+          ${conditions.map((cond, index) => this.renderEnemyCondition(cond, index)).join("")}
+        </div>
+        <label>
+          <span>满足条件时</span>
+          <select data-field="enemyAction">
+            <option ${enemyAction === "撤退" ? "selected" : ""}>撤退</option>
+            <option ${enemyAction === "迂回" ? "selected" : ""}>迂回</option>
+          </select>
+        </label>
+        ${enemyAction === "迂回" ? `
+          <label>
+            <span>迂回失败时</span>
+            <select data-field="detourFailAction">
+              <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
+              <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
+            </select>
+          </label>
+        ` : ""}
+      `
+      : "";
+
+    return [
+      `<label class="checkbox"><span>敌方阵容检测</span><input type="checkbox" data-field="enemyDetect" ${enemyDetect ? "checked" : ""} /></label>`,
+      enemySection,
+      `<label><span>战斗阵型</span><select data-field="formation">${formationOptions}</select></label>`,
+      `<label class="checkbox"><span>开启远程支援</span><input type="checkbox" data-field="remoteSupport" ${remoteSupport ? "checked" : ""} /></label>`
+    ].filter(Boolean);
+  }
+
+  private getEnemyConditions(node: DragNode) {
+    const raw = node.settings?.enemyConditions;
+    if (Array.isArray(raw)) {
+      return raw as Array<{ metric: string; shipType: string; operator: string; value: string }>;
+    }
+    return [];
+  }
+
+  private renderEnemyCondition(cond: { metric: string; shipType: string; operator: string; value: string }, index: number) {
+    const metricOptions = ["船型", "总等级", "船数", "旗舰等级", "旗舰类型", "旗舰航速", "最低航速", "最高航速", "平均航速", "总幸运"];
+    const shipTypeOptions = ["所有", "航母", "轻母", "装母", "战列", "航战", "战巡", "重巡", "航巡", "雷巡", "轻巡", "重炮", "驱逐", "导潜", "潜艇", "炮潜", "补给", "导驱", "防驱", "导巡", "防巡", "大巡", "导战", "其他"];
+    const operatorList = [">=", "<="];
+
+    const metricSelect = metricOptions.map((option) => `<option ${cond.metric === option ? "selected" : ""}>${option}</option>`).join("");
+    const shipOptions = shipTypeOptions.map((option) => `<option ${cond.shipType === option ? "selected" : ""}>${option}</option>`).join("");
+    const operatorOptions = operatorList.map((option) => `<option ${cond.operator === option ? "selected" : ""}>${option}</option>`).join("");
+
+    const isSimple = cond.metric === "旗舰类型";
+    const hideShipType = ["旗舰等级", "总等级", "旗舰航速", "最高航速", "最低航速", "平均航速"].includes(cond.metric);
+    const allowDecimal = ["旗舰航速", "最高航速", "最低航速", "平均航速"].includes(cond.metric);
+    let minValue = "1";
+    let maxValue = "";
+    if (cond.metric === "总等级") maxValue = "660";
+    else if (cond.metric === "船数") { minValue = "0"; maxValue = "6"; }
+    else if (cond.metric === "旗舰等级") maxValue = "110";
+    const stepValue = allowDecimal ? "0.1" : "1";
+
+    return `
+      <div class="condition-row${isSimple ? " is-simple" : ""}" data-index="${index}">
+        <select data-cond-index="${index}" data-cond-key="metric">${metricSelect}</select>
+        ${hideShipType ? "" : `<select data-cond-index="${index}" data-cond-key="shipType">${shipOptions}</select>`}
+        ${isSimple ? "" : `<select data-cond-index="${index}" data-cond-key="operator">${operatorOptions}</select>`}
+        ${isSimple ? "" : `<input type="number" min="${minValue}" ${maxValue ? `max="${maxValue}"` : ""} step="${stepValue}" data-cond-index="${index}" data-cond-key="value" value="${cond.value}" />`}
+        <button class="cond-remove" type="button" data-cond-index="${index}">×</button>
+      </div>
+    `;
+  }
+
+  private bindEnemyConditionControls(container: HTMLElement, node: DragNode) {
+    const addButton = container.querySelector<HTMLButtonElement>(".enemy-add");
+    addButton?.addEventListener("click", () => {
+      const conditions = this.getEnemyConditions(node);
+      conditions.push({ metric: "船数", shipType: "驱逐", operator: ">=", value: "1" });
+      node.settings!.enemyConditions = conditions;
+      this.persistNodeSettings(node);
+      this.render();
+    });
+
+    container.querySelectorAll<HTMLButtonElement>(".cond-remove").forEach((button) => {
+      button.addEventListener("click", () => {
+        const index = Number(button.dataset.condIndex);
+        const conditions = this.getEnemyConditions(node).filter((_, idx) => idx !== index);
+        node.settings!.enemyConditions = conditions;
+        this.persistNodeSettings(node);
+        this.render();
+      });
+    });
+
+    container.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-cond-index]").forEach((input) => {
+      input.addEventListener("change", () => {
+        const index = Number(input.dataset.condIndex);
+        const key = input.dataset.condKey as "metric" | "shipType" | "operator" | "value";
+        const conditions = this.getEnemyConditions(node);
+        if (!conditions[index]) return;
+        conditions[index] = { ...conditions[index], [key]: input.value };
+        node.settings!.enemyConditions = conditions;
+        this.persistNodeSettings(node);
+        this.render();
+      });
+    });
+  }
+
+  private persistNodeSettings(node: DragNode) {
+    if (this.persistCallback && node.mapKey) {
+      this.persistCallback(node.mapKey, JSON.parse(JSON.stringify(node.settings ?? {})));
+    }
+  }
+
+  private updateBreadcrumb() {
+    this.breadcrumb.classList.remove("is-hidden");
+    this.breadcrumb.innerHTML = `
+      <button data-level="-1">主流程</button>
+      <span>/</span>
+      <button data-level="0" class="is-active">${this.stageName} 地图</button>
+    `;
+    this.breadcrumb.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
+      button.addEventListener("click", () => {
+        const level = Number(button.dataset.level);
+        if (level === -1 && this.exitCallback) {
+          this.exitCallback();
+        }
+      });
+    });
+  }
+
+  private render() {
+    this.nodesLayer.innerHTML = "";
+    let maxX = 0;
+    let maxY = 0;
+
+    this.nodes.forEach((node) => {
+      const schema = this.getSettingsSchema(node.blockId, node.settings?.detour === true);
+      if (!node.settings) {
+        node.settings = this.initNodeSettings(node.blockId, this.mapData?.[node.mapKey ?? ""]);
+      }
+      const settings = this.buildSettingsHtml(node);
+      const hasSettings = settings.length > 0;
+      const size = this.calcNodeSize(schema, this.activeNodeId === node.id && hasSettings);
+
+      const el = document.createElement("div");
+      el.className = "demo-node";
+      if (node.blockId === "sortie") el.classList.add("is-sortie");
+      if (node.blockId === "fleet") el.classList.add("is-fleet");
+      if (node.blockId === "resupply") el.classList.add("is-resupply");
+      if (this.activeNodeId === node.id) el.classList.add("is-selected");
+      el.dataset.nodeId = node.id;
+
+      const isSelected = this.activeNodeId === node.id;
+      const scale = isSelected && hasSettings ? 1.08 : 1;
+      el.style.transform = `translate(${node.x}px, ${node.y}px) scale(${scale})`;
+      el.style.zIndex = isSelected ? "3" : "1";
+
+      const baseWidth = node.blockId === "sortie" ? 96 : node.blockId === "fleet" || node.blockId === "resupply" ? 110 : this.options.nodeWidth;
+      el.style.width = isSelected && hasSettings ? "auto" : `${baseWidth}px`;
+      el.style.height = isSelected && hasSettings ? "auto" : `${this.options.nodeHeight}px`;
+      el.style.minWidth = `${baseWidth}px`;
+      el.style.minHeight = `${this.options.nodeHeight}px`;
+      el.style.alignItems = isSelected && hasSettings ? "flex-start" : "center";
+      el.style.justifyContent = isSelected && hasSettings ? "flex-start" : "center";
+      el.style.setProperty("--node-label-width", `${size.labelWidth}px`);
+
+      // 地图节点不允许拖拽，位置锁定
+      el.draggable = false;
+
+      el.innerHTML = `
+        <span class="node-label">${node.label}</span>
+        <span class="node-sub">${this.getNodeSummary(node)}</span>
+        ${isSelected && hasSettings ? `<div class="node-settings">${settings.join("")}</div>` : ""}
+      `;
+
+      el.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("input, select, label")) return;
+        if (this.activeNodeId !== node.id) {
+          this.activeNodeId = node.id;
+          this.render();
+        }
+      });
+
+      const commitSettings = () => {
+        const inputs = Array.from(el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[data-field], select[data-field]"));
+        inputs.forEach((input) => {
+          const key = input.dataset.field ?? "";
+          if (!key) return;
+          if (input instanceof HTMLInputElement && input.type === "checkbox") {
+            node.settings![key] = input.checked;
+            if (node.blockId === "sortie" && key === "enemyDetect") {
+              this.render();
+            }
+            return;
+          }
+          node.settings![key] = input.value;
+        });
+        this.persistNodeSettings(node);
+      };
+
+      el.querySelectorAll<HTMLInputElement>("input[data-field]").forEach((input) => {
+        input.addEventListener("blur", commitSettings);
+        input.addEventListener("change", commitSettings);
+      });
+      el.querySelectorAll<HTMLSelectElement>("select[data-field]").forEach((select) => {
+        select.addEventListener("change", commitSettings);
+      });
+
+      const settingsEl = el.querySelector<HTMLElement>(".node-settings");
+      settingsEl?.addEventListener("click", (event) => event.stopPropagation());
+      if (node.blockId === "sortie" && settingsEl) {
+        this.bindEnemyConditionControls(settingsEl, node);
+      }
+
+      this.nodesLayer.appendChild(el);
+      const measuredWidth = el.offsetWidth || this.options.nodeWidth;
+      const measuredHeight = el.offsetHeight || this.options.nodeHeight;
+      this.measuredSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
+      if (this.activeNodeId === node.id) {
+        this.nodeSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
+      }
+      maxX = Math.max(maxX, node.x + measuredWidth);
+      maxY = Math.max(maxY, node.y + measuredHeight);
+    });
+
+    // 渲染连线
+    this.connectionsLayer.innerHTML = "";
+    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    const marker = document.createElementNS("http://www.w3.org/2000/svg", "marker");
+    marker.setAttribute("id", this.arrowId);
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "8");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerWidth", "6");
+    marker.setAttribute("markerHeight", "6");
+    marker.setAttribute("orient", "auto");
+    marker.setAttribute("markerUnits", "strokeWidth");
+    const arrowPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    arrowPath.setAttribute("d", "M 0 0 L 10 5 L 0 10 z");
+    arrowPath.setAttribute("fill", "var(--border)");
+    marker.appendChild(arrowPath);
+    defs.appendChild(marker);
+    this.connectionsLayer.appendChild(defs);
+
+    this.edges.forEach((edge) => {
+      const source = this.nodes.find((node) => node.id === edge.from);
+      const target = this.nodes.find((node) => node.id === edge.to);
+      if (!source || !target) return;
+
+      const sourceSize = this.getNodeSize(source.id);
+      const targetSize = this.getNodeSize(target.id);
+      const startX = source.x + sourceSize.width;
+      const startY = source.y + sourceSize.height / 2;
+      const endX = target.x;
+      const endY = target.y + targetSize.height / 2;
+
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", `M ${startX} ${startY} L ${endX} ${endY}`);
+      path.setAttribute("class", "demo-connection");
+      path.setAttribute("marker-end", `url(#${this.arrowId})`);
+      this.connectionsLayer.appendChild(path);
+    });
+
+    const width = Math.max(maxX + 160, this.host.clientWidth);
+    const height = Math.max(maxY + 160, this.host.clientHeight);
+    this.nodesLayer.style.width = `${width}px`;
+    this.nodesLayer.style.height = `${height}px`;
+    this.connectionsLayer.style.width = `${width}px`;
+    this.connectionsLayer.style.height = `${height}px`;
+    this.connectionsLayer.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    this.connectionsLayer.setAttribute("preserveAspectRatio", "none");
+    this.applyViewport();
+  }
+
+  private getNodeSummary(node: DragNode) {
+    switch (node.blockId) {
+      case "sortie": {
+        const formation = (node.settings?.formation as string) || "";
+        if (node.mapKey === "0") return "";
+        return formation;
+      }
+      case "fleet":
+        return `编队 ${(node.settings?.fleetNo as string) || "1"}`;
+      case "resupply":
+        return "补给";
+      case "start":
+        return "出发点";
+      default:
+        return "";
+    }
+  }
+
+  public refresh() {
+    this.render();
+  }
+
+  public destroy() {
+    this.host.removeEventListener("click", this.handleCanvasClick);
+    this.host.removeEventListener("mousedown", this.handlePanStart);
+    window.removeEventListener("mousemove", this.handlePanMove);
+    window.removeEventListener("mouseup", this.handlePanEnd);
+    this.host.removeEventListener("wheel", this.handleZoom);
+    this.host.innerHTML = "";
+    this.host.classList.remove("demo-canvas");
+  }
+
+  public getMapSettings(): Record<string, DragNode["settings"]> {
+    const result: Record<string, DragNode["settings"]> = {};
+    this.nodes.forEach((node) => {
+      if (node.mapKey && node.settings) {
+        result[node.mapKey] = JSON.parse(JSON.stringify(node.settings));
+      }
+    });
+    return result;
+  }
+
+  public getStageName(): string {
+    return this.stageName;
+  }
+}

@@ -62,3 +62,30 @@ export type SettingsField = {
   options?: string[];
   placeholder?: string;
 };
+
+// 地图点数据格式
+export type MapPoint = {
+  type?: "Start" | "Normal" | "Boss" | "Resource";
+  detour?: boolean;
+  night?: boolean;
+  pos?: number[];
+  position?: number[];
+  next: string[];
+};
+
+// 地图数据格式
+export type MapData = Record<string, MapPoint>;
+
+// MapCanvas 配置选项
+export type MapCanvasOptions = {
+  nodeWidth: number;
+  nodeHeight: number;
+};
+
+// 地图节点数据
+export type MapNode = DragNode & {
+  mapKey: string;
+  mapType?: string;
+  isDetour?: boolean;
+  locked?: boolean;
+};

@@ -1,5 +1,6 @@
 import "./style.css";
 import { DragCanvas, setFlowLookup, setLastDragMeta } from "./drag-canvas";
+import { MapCanvas } from "./map-canvas";
 import type { DragNode, SavedFlow, SavedRunList } from "./types";
 
 const app = document.querySelector<HTMLDivElement>("#app");
@@ -103,18 +104,6 @@ if (app) {
                 <div class="block" draggable="true" data-block="enter-stage" data-label="进入关卡" data-tooltip="进入指定关卡" style="--i:1">
                   进入关卡
                 </div>
-                <div class="block" draggable="true" data-block="sortie" data-label="战斗" data-tooltip="执行作战并选择阵型" style="--i:2" data-hidden="true">
-                  战斗
-                </div>
-                <div class="block" draggable="true" data-block="fleet" data-label="编队" data-tooltip="设置编队与装备" style="--i:3" data-hidden="true">
-                  编队
-                </div>
-                <div class="block" draggable="true" data-block="resupply" data-label="补给" data-tooltip="补给与整备" style="--i:4" data-hidden="true">
-                  补给
-                </div>
-                <div class="block" draggable="true" data-block="return-port" data-label="回港" data-tooltip="结束后返回港口" style="--i:5" data-hidden="true">
-                  回港
-                </div>
               </div>
             </section>
 
@@ -136,6 +125,20 @@ if (app) {
             </section>
           </div>
         </main>
+
+        <main class="panel map-panel is-hidden" data-panel="map">
+          <div class="map-layout" data-layout>
+            <section class="panel-block dropzone map-canvas" data-map-dropzone>
+              <div class="dropzone__header">
+                <div class="title-row">
+                  <h2>关卡地图</h2>
+                  <button class="info" type="button" data-tooltip="地图节点由关卡数据生成，位置锁定，仅允许修改战斗设置。">?</button>
+                </div>
+              </div>
+              <div class="drop-list" data-map-list></div>
+            </section>
+          </div>
+        </main>
       </section>
     </div>
   `;
@@ -146,7 +149,14 @@ const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-panel]")
 
 const setActiveTab = (tabId: "start" | "config") => {
   tabs.forEach((tab) => tab.classList.toggle("is-active", tab.dataset.tab === tabId));
-  panels.forEach((panel) => panel.classList.toggle("is-hidden", panel.dataset.panel !== tabId));
+  panels.forEach((panel) => {
+    if (panel.dataset.panel === "map") {
+      // 地图面板跟随配置面板的显示状态
+      panel.classList.toggle("is-hidden", tabId !== "config" || currentMapNodeId === null);
+    } else {
+      panel.classList.toggle("is-hidden", panel.dataset.panel !== tabId);
+    }
+  });
   if (tabId === "config" && configCanvas) {
     if (configCanvas.getOrderedNodes().length === 0) {
       configCanvas.alignMidlineToViewport();
@@ -346,6 +356,58 @@ if (configList) {
     nodeHeight: 50,
     gapX: 100,
     gapY: 100
+  });
+}
+
+// MapCanvas setup
+const mapList = document.querySelector<HTMLElement>("[data-map-list]");
+const mapPanel = document.querySelector<HTMLElement>("[data-panel='map']");
+const configPanel = document.querySelector<HTMLElement>("[data-panel='config']");
+let mapCanvas: MapCanvas | null = null;
+let currentMapNodeId: string | null = null;
+
+if (mapList) {
+  mapCanvas = new MapCanvas(mapList, {
+    nodeWidth: 140,
+    nodeHeight: 50
+  });
+
+  // 设置退出回调
+  mapCanvas.setExitCallback(() => {
+    if (mapPanel) mapPanel.classList.add("is-hidden");
+    if (configPanel) configPanel.classList.remove("is-hidden");
+    currentMapNodeId = null;
+  });
+
+  // 设置设置持久化回调
+  mapCanvas.setPersistCallback((mapKey: string, settings: Record<string, unknown>) => {
+    if (!configCanvas || !currentMapNodeId) return;
+    const node = configCanvas.getNodeById(currentMapNodeId);
+    if (node) {
+      const mapPoints = (node.settings?.mapPoints as Record<string, DragNode["settings"]>) ?? {};
+      mapPoints[mapKey] = settings;
+      if (!node.settings) node.settings = {};
+      node.settings.mapPoints = mapPoints;
+    }
+  });
+}
+
+// 设置 configCanvas 的地图设置回调
+if (configCanvas) {
+  configCanvas.setMapSettingsCallback((nodeId: string, stageName: string) => {
+    if (!mapCanvas || !mapPanel || !configPanel) return;
+    currentMapNodeId = nodeId;
+    
+    // 获取已保存的地图设置
+    const node = configCanvas!.getNodeById(nodeId);
+    const savedSettings = (node?.settings?.mapPoints as Record<string, DragNode["settings"]>) ?? undefined;
+
+    // 切换面板
+    configPanel.classList.add("is-hidden");
+    mapPanel.classList.remove("is-hidden");
+
+    // 加载地图
+    void mapCanvas.loadMap(stageName, savedSettings);
   });
 }
 
