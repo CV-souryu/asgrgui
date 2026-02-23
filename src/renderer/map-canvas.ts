@@ -1315,16 +1315,14 @@ export class MapCanvas {
             </div>
             <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="typeFilterEnable" /> 类型过滤</label></div>
             <div class="type-filter-section" style="display:none;margin-bottom:8px;">
-              <label>允许类型：
-                <select class="type-allow-select field" multiple size="3" style="margin-bottom:4px;color:#222;">
-                  <option>全部</option><option>航母</option><option>轻母</option><option>装母</option><option>战列</option><option>航战</option><option>战巡</option><option>重巡</option><option>航巡</option><option>雷巡</option><option>轻巡</option><option>重炮</option><option>驱逐</option><option>导潜</option><option>潜艇</option><option>炮潜</option><option>补给</option><option>导驱</option><option>防驱</option><option>导巡</option><option>防巡</option><option>大巡</option><option>导战</option><option>其他</option>
-                </select>
-              </label>
-              <label>禁止类型：
-                <select class="type-deny-select field" multiple size="3" style="color:#222;">
-                  <option>全部</option><option>航母</option><option>轻母</option><option>装母</option><option>战列</option><option>航战</option><option>战巡</option><option>重巡</option><option>航巡</option><option>雷巡</option><option>轻巡</option><option>重炮</option><option>驱逐</option><option>导潜</option><option>潜艇</option><option>炮潜</option><option>补给</option><option>导驱</option><option>防驱</option><option>导巡</option><option>防巡</option><option>大巡</option><option>导战</option><option>其他</option>
-                </select>
-              </label>
+                <div style="margin-bottom:2px;">
+                  <label style="display:block;">允许类型：</label>
+                  <div class="type-allow-tagselect"></div>
+                </div>
+                <div>
+                  <label style="display:block;">禁止类型：</label>
+                  <select class="type-deny-select field" multiple size="3" style="color:#222;"><option>全部</option><option>航母</option><option>轻母</option><option>装母</option><option>战列</option><option>航战</option><option>战巡</option><option>重巡</option><option>航巡</option><option>雷巡</option><option>轻巡</option><option>重炮</option><option>驱逐</option><option>导潜</option><option>潜艇</option><option>炮潜</option><option>补给</option><option>导驱</option><option>防驱</option><option>导巡</option><option>防巡</option><option>大巡</option><option>导战</option><option>其他</option></select>
+                </div>
             </div>
             <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="nationFilterEnable" /> 国家过滤</label></div>
             <div class="nation-filter-section" style="display:none;margin-bottom:8px;">
@@ -1374,7 +1372,7 @@ export class MapCanvas {
           dialog.style.border = "1px solid var(--border, #888)";
           dialog.style.boxShadow = "0 4px 24px rgba(0,0,0,0.18)";
           dialog.style.padding = "28px 36px";
-          dialog.style.minWidth = "400px";
+          dialog.style.minWidth = "540px";
           dialog.style.borderRadius = "14px";
           dialog.style.maxWidth = "90vw";
           dialog.innerHTML = `
@@ -1394,6 +1392,250 @@ export class MapCanvas {
         // 交互：勾选后显示对应设置
         const form = dialog.querySelector(".fleet-ship-form");
         if (form) {
+            // 通用tag-select组件，支持多行自适应、清除按钮、全选、复用
+            function renderTagSelectBox(params: {
+              root: HTMLElement;
+              options: string[];
+              selected: string[];
+              onChange: (arr: string[]) => void;
+              placeholder?: string;
+              minWidth?: number;
+              exclude?: string[]; // 互斥项
+            }) {
+              const { root, options, selected, onChange, placeholder = "请选择", minWidth = 220, exclude = [] } = params;
+              root.innerHTML = '';
+              root.style.position = 'relative';
+              root.style.minWidth = minWidth + 'px';
+              // 行内容器，标签框+清除按钮同行
+              const row = document.createElement('div');
+              row.style.display = 'flex';
+              row.style.alignItems = 'center';
+              // 标签输入区
+              const input = document.createElement('div');
+              input.className = 'tagselect-input';
+              input.tabIndex = 0;
+              input.style.display = 'flex';
+              input.style.flexWrap = 'wrap';
+              input.style.alignItems = 'center';
+              input.style.gap = '4px';
+              input.style.minHeight = '28px';
+              input.style.border = '1px solid #bbb';
+              input.style.borderRadius = '4px';
+              input.style.background = '#fff';
+              input.style.cursor = 'pointer';
+              input.style.padding = '2px 6px 2px 6px';
+              input.onclick = e => showDropdown();
+              input.onblur = e => setTimeout(hideDropdown, 200);
+              // 标签区
+              if (selected.length === 0) {
+                const ph = document.createElement('span');
+                ph.style.color = '#aaa';
+                ph.textContent = placeholder;
+                input.appendChild(ph);
+              }
+              selected.forEach((type: string) => {
+                const tag = document.createElement('span');
+                tag.className = 'tagselect-tag';
+                tag.style.background = '#e0e7ef';
+                tag.style.color = '#222';
+                tag.style.borderRadius = '4px';
+                tag.style.padding = '2px 8px 2px 6px';
+                tag.style.display = 'flex';
+                tag.style.alignItems = 'center';
+                tag.style.fontSize = '13px';
+                tag.style.marginBottom = '2px';
+                tag.textContent = type;
+                const close = document.createElement('span');
+                close.className = 'tagselect-close';
+                close.textContent = '×';
+                close.style.marginLeft = '4px';
+                close.style.cursor = 'pointer';
+                close.style.color = '#888';
+                close.style.fontWeight = 'bold';
+                close.onmouseenter = () => { close.style.color = '#f00'; };
+                close.onmouseleave = () => { close.style.color = '#888'; };
+                close.onclick = (ev: MouseEvent) => {
+                  ev.stopPropagation();
+                  onChange(selected.filter((t: string) => t !== type));
+                  hideDropdown();
+                };
+                tag.appendChild(close);
+                input.appendChild(tag);
+              });
+              row.appendChild(input);
+              // 清除按钮
+              const clearBtn = document.createElement('button');
+              clearBtn.type = 'button';
+              clearBtn.textContent = '清除';
+              clearBtn.style.marginLeft = '8px';
+              clearBtn.style.fontSize = '13px';
+              clearBtn.style.border = 'none';
+              clearBtn.style.background = '#f3f4f6';
+              clearBtn.style.borderRadius = '4px';
+              clearBtn.style.cursor = 'pointer';
+              clearBtn.style.padding = '2px 10px';
+              clearBtn.onclick = e => { onChange([]); hideDropdown(); };
+              row.appendChild(clearBtn);
+              root.appendChild(row);
+              // 下拉区
+              let dropdown = root.querySelector('.tagselect-dropdown') as HTMLDivElement;
+              if (!dropdown) {
+                dropdown = document.createElement('div');
+                dropdown.className = 'tagselect-dropdown';
+                root.appendChild(dropdown);
+              }
+              dropdown.innerHTML = '';
+              dropdown.style.position = 'absolute';
+              dropdown.style.background = '#fff';
+              dropdown.style.border = '1px solid #bbb';
+              dropdown.style.borderRadius = '4px';
+              dropdown.style.boxShadow = '0 2px 8px rgba(0,0,0,0.08)';
+              dropdown.style.marginTop = '2px';
+              dropdown.style.zIndex = '10000';
+              dropdown.style.minWidth = minWidth + 'px';
+              dropdown.style.maxHeight = '180px';
+              dropdown.style.overflowY = 'auto';
+              // “全部”逻辑
+              const isAllSelected = selected.length === options.length - 1;
+              const allOpt = document.createElement('div');
+              allOpt.className = 'tagselect-option';
+              allOpt.textContent = '全部';
+              allOpt.style.padding = '4px 12px';
+              allOpt.style.cursor = 'pointer';
+              if (isAllSelected) allOpt.style.background = '#e0e7ef';
+              allOpt.onclick = () => {
+                if (isAllSelected) {
+                  onChange([]);
+                } else {
+                  onChange(options.filter((t: string) => t !== '全部'));
+                }
+                hideDropdown();
+              };
+              dropdown.appendChild(allOpt);
+              // 其他选项
+              options.forEach((type: string) => {
+                if (type === '全部') return;
+                if (exclude.includes(type)) return; // 互斥：对方已选项不显示
+                if (selected.includes(type)) return; // 已选项不显示
+                const opt = document.createElement('div');
+                opt.className = 'tagselect-option';
+                opt.textContent = type;
+                opt.style.padding = '4px 12px';
+                opt.style.cursor = 'pointer';
+                opt.style.transition = 'background 0.18s';
+                opt.onmouseenter = () => { opt.style.background = '#dbeafe'; };
+                opt.onmouseleave = () => { opt.style.background = ''; };
+                opt.onclick = (e) => {
+                  onChange([...selected, type]);
+                  hideDropdown();
+                };
+                dropdown.appendChild(opt);
+              });
+              dropdown.style.display = 'none';
+              function showDropdown() { dropdown.style.display = 'block'; }
+              function hideDropdown() { dropdown.style.display = 'none'; }
+              input.onclick = e => showDropdown();
+              input.onblur = e => setTimeout(hideDropdown, 200);
+            }
+
+            // 用于所有多选下拉的通用调用
+            function setupAllTagSelects() {
+              if (!form) return;
+              // 类型允许/禁止
+              const typeAllowRoot = form.querySelector('.type-allow-tagselect') as HTMLElement | null;
+              const typeDenySel = form.querySelector('.type-deny-select') as HTMLSelectElement | null;
+              if (typeAllowRoot && typeDenySel && typeDenySel.parentElement) {
+                const typeOptions = ["全部","航母","轻母","装母","战列","航战","战巡","重巡","航巡","雷巡","轻巡","重炮","驱逐","导潜","潜艇","炮潜","补给","导驱","防驱","导巡","防巡","大巡","导战","其他"];
+                let allow: string[] = [];
+                let deny: string[] = [];
+                // 禁止类型用tag-select替换select
+                const typeDenyRoot = document.createElement('div');
+                typeDenySel.parentElement.replaceChild(typeDenyRoot, typeDenySel);
+                function rerenderType() {
+                  renderTagSelectBox({
+                    root: typeAllowRoot,
+                    options: typeOptions,
+                    selected: allow,
+                    exclude: deny,
+                    onChange: (arr: string[]) => { allow = arr; rerenderType(); },
+                    placeholder: "请选择类型"
+                  });
+                  renderTagSelectBox({
+                    root: typeDenyRoot,
+                    options: typeOptions,
+                    selected: deny,
+                    exclude: allow,
+                    onChange: (arr: string[]) => { deny = arr; rerenderType(); },
+                    placeholder: "请选择禁止类型"
+                  });
+                }
+                rerenderType();
+              }
+              // 国家允许/禁止
+              const nationAllowRoot = form.querySelector('.nation-allow-select') as HTMLSelectElement | null;
+              const nationDenySel = form.querySelector('.nation-deny-select') as HTMLSelectElement | null;
+              if (nationAllowRoot && nationAllowRoot.parentElement && nationDenySel && nationDenySel.parentElement) {
+                const nationOptions = ["所有","C国","E国","F国","G国","I国","J国","S国","U国","其他"];
+                let allow: string[] = [];
+                let deny: string[] = [];
+                // 禁止国家用tag-select替换select
+                const nationAllowDiv = document.createElement('div');
+                const nationDenyDiv = document.createElement('div');
+                nationAllowRoot.parentElement.replaceChild(nationAllowDiv, nationAllowRoot);
+                nationDenySel.parentElement.replaceChild(nationDenyDiv, nationDenySel);
+                function rerenderNation() {
+                  renderTagSelectBox({
+                    root: nationAllowDiv,
+                    options: nationOptions,
+                    selected: allow,
+                    exclude: deny,
+                    onChange: (arr: string[]) => { allow = arr; rerenderNation(); },
+                    placeholder: "请选择国家"
+                  });
+                  renderTagSelectBox({
+                    root: nationDenyDiv,
+                    options: nationOptions,
+                    selected: deny,
+                    exclude: allow,
+                    onChange: (arr: string[]) => { deny = arr; rerenderNation(); },
+                    placeholder: "请选择禁止国家"
+                  });
+                }
+                rerenderNation();
+              }
+              // 舰船允许/禁止
+              const shipAllowRoot = form.querySelector('.ship-allow-select') as HTMLSelectElement | null;
+              const shipDenySel = form.querySelector('.ship-deny-select') as HTMLSelectElement | null;
+              if (shipAllowRoot && shipAllowRoot.parentElement && shipDenySel && shipDenySel.parentElement) {
+                const shipOptions = Array.from((shipAllowRoot as HTMLSelectElement).options).map((o: HTMLOptionElement) => o.value);
+                let allow: string[] = [];
+                let deny: string[] = [];
+                const shipAllowDiv = shipAllowRoot.parentElement as HTMLElement;
+                const shipDenyDiv = shipDenySel.parentElement as HTMLElement;
+                shipAllowRoot.style.display = 'none';
+                shipDenySel.style.display = 'none';
+                function rerenderShip() {
+                  renderTagSelectBox({
+                    root: shipAllowDiv,
+                    options: shipOptions,
+                    selected: allow,
+                    exclude: deny,
+                    onChange: (arr: string[]) => { allow = arr; rerenderShip(); },
+                    placeholder: "请选择舰船"
+                  });
+                  renderTagSelectBox({
+                    root: shipDenyDiv,
+                    options: shipOptions,
+                    selected: deny,
+                    exclude: allow,
+                    onChange: (arr: string[]) => { deny = arr; rerenderShip(); },
+                    placeholder: "请选择禁止舰船"
+                  });
+                }
+                rerenderShip();
+              }
+            }
+            setupAllTagSelects();
           const pairs = [
             ["shipFilterEnable", ".ship-filter-section"],
             ["typeFilterEnable", ".type-filter-section"],
@@ -1411,6 +1653,9 @@ export class MapCanvas {
               });
             }
           }
+            // 类型过滤允许多选美化
+            const typeAllowSel = form.querySelector('.type-allow-select') as HTMLSelectElement;
+            if (typeAllowSel) enhanceMultiSelect(typeAllowSel);
           // 允许/禁止下拉互斥逻辑
           function setupMutualSelect(allowSel: HTMLSelectElement, denySel: HTMLSelectElement) {
             allowSel.addEventListener("change", () => {
@@ -1426,6 +1671,82 @@ export class MapCanvas {
               });
             });
           }
+
+            // 多选下拉美化为标签+移除+全选/清除
+            function enhanceMultiSelect(select: HTMLSelectElement) {
+                // 包裹原select
+                const wrapper = document.createElement("div");
+                wrapper.className = "multi-select-wrapper";
+                select.parentNode?.insertBefore(wrapper, select);
+                wrapper.appendChild(select);
+                select.style.display = "none";
+
+                // 标签区
+                const tagArea = document.createElement("div");
+                tagArea.className = "multi-tag-area";
+                wrapper.insertBefore(tagArea, select);
+
+                // 按钮区
+                const btnArea = document.createElement("div");
+                btnArea.className = "multi-btn-area";
+                wrapper.appendChild(btnArea);
+
+                // 全选/清除按钮
+                const selectAllBtn = document.createElement("button");
+                selectAllBtn.type = "button";
+                selectAllBtn.className = "multi-btn";
+                selectAllBtn.textContent = "全选";
+                btnArea.appendChild(selectAllBtn);
+                const clearBtn = document.createElement("button");
+                clearBtn.type = "button";
+                clearBtn.className = "multi-btn";
+                clearBtn.textContent = "清除";
+                btnArea.appendChild(clearBtn);
+
+                // 初始无选中项时自动选中第一个选项
+                if (Array.from(select.selectedOptions).length === 0 && select.options.length > 0) {
+                  select.options[0].selected = true;
+                }
+
+                // 渲染标签
+                function renderTags() {
+                  tagArea.innerHTML = "";
+                  Array.from(select.selectedOptions).forEach(opt => {
+                    const tag = document.createElement("span");
+                    tag.className = "multi-tag";
+                    tag.textContent = opt.text;
+                    const remove = document.createElement("span");
+                    remove.className = "multi-tag-remove";
+                    remove.textContent = "×";
+                    remove.addEventListener("click", e => {
+                      opt.selected = false;
+                      select.dispatchEvent(new Event("change", { bubbles: true }));
+                      renderTags();
+                    });
+                    tag.appendChild(remove);
+                    tagArea.appendChild(tag);
+                  });
+                }
+                renderTags();
+
+                // 监听select变化
+                select.addEventListener("change", renderTags);
+
+                // 不再弹出原生select，所有交互仅通过标签和按钮
+
+                // 全选
+                selectAllBtn.addEventListener("click", () => {
+                  Array.from(select.options).forEach(opt => { opt.selected = true; });
+                  select.dispatchEvent(new Event("change", { bubbles: true }));
+                  renderTags();
+                });
+                // 清除
+                clearBtn.addEventListener("click", () => {
+                  Array.from(select.options).forEach(opt => { opt.selected = false; });
+                  select.dispatchEvent(new Event("change", { bubbles: true }));
+                  renderTags();
+                });
+            }
           // 舰船
           const shipAllow = form.querySelector('.ship-allow-select') as HTMLSelectElement;
           const shipDeny = form.querySelector('.ship-deny-select') as HTMLSelectElement;
