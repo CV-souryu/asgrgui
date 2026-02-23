@@ -919,12 +919,21 @@ export class MapCanvas {
       // 地图节点不允许拖拽，位置锁定
       el.draggable = false;
 
-      // 构建类型标识
+      // 构建类型标识（使用SVG图标）
       let typeBadge = "";
-      if (mapType === "Boss") typeBadge = `<span class="type-badge is-boss">BOSS</span>`;
-      else if (mapType === "Resource") typeBadge = `<span class="type-badge is-resource">资源</span>`;
-      else if (isDetour) typeBadge = `<span class="type-badge is-detour">迂回</span>`;
-      else if (isNight) typeBadge = `<span class="type-badge is-night">夜战</span>`;
+      if (mapType === "Boss") {
+        // BOSS - 皇冠图标
+        typeBadge = `<span class="type-badge is-boss" title="BOSS"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 6l2 2 2-2 2 2 2-2 2 2 2-2v6H2V6zm6-3a1 1 0 110 2 1 1 0 010-2z"/></svg></span>`;
+      } else if (mapType === "Resource") {
+        // 资源 - 补给箱图标
+        typeBadge = `<span class="type-badge is-resource" title="资源点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 4h12v9H2V4zm1 1v7h10V5H3zm2-2h6v1H5V3z"/><path d="M5 7h2v3H5V7zm4 0h2v3H9V7z"/></svg></span>`;
+      } else if (isDetour) {
+        // 迂回 - 弯曲箭头图标
+        typeBadge = `<span class="type-badge is-detour" title="迂回点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4h6a2 2 0 012 2v2h-2V6a1 1 0 00-1-1H6v2L3 5l3-2v1zm8 8H6a2 2 0 01-2-2V8h2v2a1 1 0 001 1h3V9l3 2-3 2v-1z"/></svg></span>`;
+      } else if (isNight) {
+        // 夜战 - 月亮图标
+        typeBadge = `<span class="type-badge is-night" title="夜战点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M10 2a6 6 0 100 12 5 5 0 010-12zm-1.5 0a6 6 0 00-3 11 7 7 0 113-11z"/></svg></span>`;
+      }
 
       el.innerHTML = `
         <span class="node-label">${node.label}${typeBadge}</span>
