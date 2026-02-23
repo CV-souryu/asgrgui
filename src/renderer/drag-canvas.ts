@@ -1077,7 +1077,7 @@ export class DragCanvas {
         ${isSelected && hasSettings ? `<div class=\"node-settings\">${settings.join("")}</div>` : ""}
         ${node.blockId === "group" && isSelected ? this.renderGroupChildren(node) : ""}
         ${node.blockId === "group" ? `<button class=\"group-enter\" type=\"button\">进入任务组</button>` : ""}
-        ${node.blockId === "enter-stage" && isSelected ? `<button class=\"group-enter map-enter\" type=\"button\">进入关卡地图</button>` : ""}
+        ${node.blockId === "enter-stage" && isSelected ? `<button class=\"map-enter\" type=\"button\">进入关卡地图</button>` : ""}
       `;
 
       el.addEventListener("click", (event) => {
@@ -1192,12 +1192,22 @@ export class DragCanvas {
       const enterButton = el.querySelector<HTMLButtonElement>(".group-enter");
       enterButton?.addEventListener("click", (event) => {
         event.stopPropagation();
-        this.enterGroup(node.id);
+        // 从事件目标向上查找节点元素
+        const nodeEl = (event.currentTarget as Element)?.closest("[data-node-id]");
+        const nodeId = nodeEl?.getAttribute("data-node-id");
+        if (nodeId) {
+          this.enterGroup(nodeId);
+        }
       });
       const mapEnterButton = el.querySelector<HTMLButtonElement>(".map-enter");
       mapEnterButton?.addEventListener("click", (event) => {
         event.stopPropagation();
-        void this.enterMap(node.id);
+        // 从事件目标向上查找节点元素
+        const nodeEl = (event.currentTarget as Element)?.closest("[data-node-id]");
+        const nodeId = nodeEl?.getAttribute("data-node-id");
+        if (nodeId) {
+          void this.enterMap(nodeId);
+        }
       });
 
       if (!this.mapMode) {
@@ -1205,10 +1215,13 @@ export class DragCanvas {
           if (!event.dataTransfer) {
             return;
           }
+          const nodeEl = (event.target as Element)?.closest("[data-node-id]");
+          const nodeId = nodeEl?.getAttribute("data-node-id") ?? "";
+          const nodeData = this.nodes.find(n => n.id === nodeId);
           event.dataTransfer.effectAllowed = "move";
-          event.dataTransfer.setData(this.options.dragType, node.id);
-          event.dataTransfer.setData("text/label", node.label);
-          this.movingNodeId = node.id;
+          event.dataTransfer.setData(this.options.dragType, nodeId);
+          event.dataTransfer.setData("text/label", nodeData?.label ?? "");
+          this.movingNodeId = nodeId;
         });
         el.draggable = true;
       } else {
@@ -1218,8 +1231,10 @@ export class DragCanvas {
       const removeButton = el.querySelector<HTMLButtonElement>(".node-remove");
       removeButton?.addEventListener("click", (event) => {
         event.stopPropagation();
-        this.removeNode(node.id);
-        if (this.activeNodeId === node.id) {
+        const nodeEl = (event.currentTarget as Element)?.closest("[data-node-id]");
+        const nodeId = nodeEl?.getAttribute("data-node-id") ?? "";
+        this.removeNode(nodeId);
+        if (this.activeNodeId === nodeId) {
           this.activeNodeId = null;
         }
         this.layout();
@@ -1896,34 +1911,26 @@ export class DragCanvas {
       return;
     }
     try {
-      const candidates = [
-        new URL(`../../maps/${fileName}`, import.meta.url).toString(),
-        `/maps/${fileName}`
-      ];
-      let loaded = false;
-      for (const url of candidates) {
-        const response = await fetch(url);
-        if (!response.ok) {
-          continue;
-        }
-        // 新格式：type/detour/night/next/pos，兼容旧position
-        this.mapData = await response.json();
-        this.mapStage = fileName;
-        loaded = true;
-        break;
-      }
-      if (!loaded) {
+      // maps 目录通过 vite 插件中间件在 /maps/ 路径提供服务
+      const url = `/maps/${fileName}`;
+      const response = await fetch(url);
+      if (!response.ok) {
         this.mapData = null;
         this.mapStage = null;
+        console.warn(`Failed to load map: ${fileName}, status: ${response.status}`);
         return;
       }
+      // 新格式：type/detour/night/next/pos，兼容旧position
+      this.mapData = await response.json();
+      this.mapStage = fileName;
       if (!this.mapMode) {
         this.layout();
         this.render();
       }
-    } catch {
+    } catch (e) {
       this.mapData = null;
       this.mapStage = null;
+      console.error('loadMap error:', e);
     }
   }
 
