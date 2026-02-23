@@ -403,7 +403,7 @@ export class MapCanvas {
       settings.detour = data.detour ?? false;
       settings.night = data.night ?? false;
       settings.battlePoint = "";
-      settings.formation = "";
+      settings.formation = ""; // 默认为空，显示"未设置"
       // 敌方阵容检测相关
       settings.enemyDetect = false;
       settings.enemyThreshold = "0";
@@ -418,6 +418,7 @@ export class MapCanvas {
       // 其他设置
       settings.remoteSupport = false;
       settings.nightBattle = false;
+      settings.returnPortAfterBattle = false;
     } else if (blockId === "fleet") {
       settings.fleetNo = "1";
     }
@@ -814,17 +815,18 @@ export class MapCanvas {
         // 战斗节点设置包含：
         // - 敌方阵容检测条件（复选框控制）
         // - 迂回/返回条件（始终显示）
-        // - 阵型、夜战、远程支援
+        // - 阵型、夜战、远程支援、回港
         return [
           { key: "enemyDetect", label: "敌方阵容检测", type: "checkbox" },
           { key: "enemyThreshold", label: "触发条件数", type: "text", placeholder: "0" },
           { key: "enemyAction", label: "满足条件时", type: "select", options: ["撤退", "迂回"] },
-          { key: "detourThreshold", label: "返回条件数", type: "text", placeholder: "0" },
+          { key: "detourThreshold", label: "迂回条件数", type: "text", placeholder: "0" },
           { key: "detourAction", label: "满足条件时", type: "select", options: ["迂回", "继续"] },
           { key: "detourFailAction", label: "迂回失败时", type: "select", options: ["退出游戏", "继续战斗"] },
-          { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] },
+          { key: "formation", label: "战斗阵型", type: "select", options: ["未设置", "单纵", "复纵", "轮形", "梯形", "单横"] },
           { key: "nightBattle", label: "进入夜战", type: "checkbox" },
-          { key: "remoteSupport", label: "开启远程支援", type: "checkbox" }
+          { key: "remoteSupport", label: "开启远程支援", type: "checkbox" },
+          { key: "returnPortAfterBattle", label: "作战完成后回港", type: "checkbox" }
         ];
       case "fleet":
         return [
@@ -888,7 +890,7 @@ export class MapCanvas {
     const enemyAction = (node.settings?.enemyAction as string) ?? "撤退";
     const enemyDetourFailAction = (node.settings?.enemyDetourFailAction as string) ?? "退出游戏";
     
-    // 迂回/返回条件相关设置（始终显示）
+    // 迂回条件相关设置（始终显示，但当启用敌方检测时简化显示）
     const detourThreshold = (node.settings?.detourThreshold as string) ?? "0";
     const detourConditions = this.getDetourConditions(node);
     const detourAction = (node.settings?.detourAction as string) ?? "迂回";
@@ -897,8 +899,11 @@ export class MapCanvas {
     const formation = node.settings?.formation as string | undefined;
     const remoteSupport = node.settings?.remoteSupport === true;
     const nightBattle = node.settings?.nightBattle === true;
-    const formationOptions = ["单纵", "复纵", "轮形", "梯形", "单横"]
-      .map((option) => `<option ${formation === option ? "selected" : ""}>${option}</option>`)
+    const returnPortAfterBattle = node.settings?.returnPortAfterBattle === true;
+    
+    // 阵型选项，默认为"未设置"
+    const formationOptions = ["未设置", "单纵", "复纵", "轮形", "梯形", "单横"]
+      .map((option) => `<option ${formation === option || (!formation && option === "未设置") ? "selected" : ""}>${option}</option>`)
       .join("");
 
     // 敌方阵容检测条件部分（勾选后显示）
@@ -933,33 +938,35 @@ export class MapCanvas {
       `
       : "";
 
-    // 迂回条件设置（始终显示）
+    // 迂回条件设置（始终显示，但当启用敌方检测时不显示"满足条件时"）
     const detourSection = `
       <label>
         <span>迂回条件数</span>
         <div class="enemy-threshold">
           <input type="number" min="0" step="1" data-field="detourThreshold" value="${detourThreshold}" />
-          <button class="detour-add" type="button">+</button>
+          <button class="enemy-add detour-add" type="button">+</button>
         </div>
       </label>
       <div class="detour-conditions">
         ${detourConditions.map((cond, index) => this.renderDetourCondition(cond, index)).join("")}
       </div>
-      <label>
-        <span>满足条件时</span>
-        <select data-field="detourAction">
-          <option ${detourAction === "迂回" ? "selected" : ""}>迂回</option>
-          <option ${detourAction === "继续" ? "selected" : ""}>继续</option>
-        </select>
-      </label>
-      ${detourAction === "迂回" ? `
+      ${!enemyDetect ? `
         <label>
-          <span>迂回失败时</span>
-          <select data-field="detourFailAction">
-            <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
-            <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
+          <span>满足条件时</span>
+          <select data-field="detourAction">
+            <option ${detourAction === "迂回" ? "selected" : ""}>迂回</option>
+            <option ${detourAction === "继续" ? "selected" : ""}>继续</option>
           </select>
         </label>
+        ${detourAction === "迂回" ? `
+          <label>
+            <span>迂回失败时</span>
+            <select data-field="detourFailAction">
+              <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
+              <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
+            </select>
+          </label>
+        ` : ""}
       ` : ""}
     `;
 
@@ -972,8 +979,9 @@ export class MapCanvas {
       detourSection,
       // 其他设置
       `<label><span>战斗阵型</span><select data-field="formation">${formationOptions}</select></label>`,
-      `<label class="checkbox"><span>进入夜战</span><input type="checkbox" data-field="nightBattle" ${nightBattle ? "checked" : ""} /></label>`,
-      `<label class="checkbox"><span>开启远程支援</span><input type="checkbox" data-field="remoteSupport" ${remoteSupport ? "checked" : ""} /></label>`
+      `<label class="checkbox checkbox-align"><span>进入夜战</span><input type="checkbox" data-field="nightBattle" ${nightBattle ? "checked" : ""} /></label>`,
+      `<label class="checkbox checkbox-align"><span>开启远程支援</span><input type="checkbox" data-field="remoteSupport" ${remoteSupport ? "checked" : ""} /></label>`,
+      `<label class="checkbox checkbox-align"><span>作战完成后回港</span><input type="checkbox" data-field="returnPortAfterBattle" ${returnPortAfterBattle ? "checked" : ""} /></label>`
     ].filter(Boolean);
   }
 
@@ -1353,16 +1361,9 @@ export class MapCanvas {
     switch (node.blockId) {
       case "sortie": {
         const formation = (node.settings?.formation as string) || "";
-        const nightBattle = node.settings?.nightBattle === true;
-        const isDetour = node.settings?.detour === true;
-        const enemyDetect = node.settings?.enemyDetect === true;
         if (node.mapKey === "0") return "";
-        const parts: string[] = [];
-        if (formation) parts.push(formation);
-        if (isDetour) parts.push("迂回");
-        if (enemyDetect) parts.push("检测");
-        if (nightBattle) parts.push("夜战");
-        return parts.join(" ");
+        // 只显示阵型，未设置则显示空白
+        return formation && formation !== "未设置" ? formation : "";
       }
       case "fleet":
         return `编队 ${(node.settings?.fleetNo as string) || "1"}`;

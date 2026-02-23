@@ -276,6 +276,15 @@
   white-space: nowrap;
 }
 
+.demo-node .node-settings .checkbox-align {
+  grid-template-columns: var(--node-label-width, 64px) 1fr;
+  display: grid;
+}
+
+.demo-node .node-settings .checkbox-align input[type="checkbox"] {
+  justify-self: start;
+}
+
 .demo-node.is-selected .node-settings {
   display: grid;
 }
