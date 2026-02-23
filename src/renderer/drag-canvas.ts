@@ -30,6 +30,7 @@ type DropCandidate =
 type MapSettingsCallback = (nodeId: string, stageName: string) => void;
 
 export class DragCanvas {
+    private lastEnterStageNodeId: string | null = null;
   private host: HTMLElement;
   private options: DragCanvasOptions;
   private nodesLayer: HTMLDivElement;
@@ -319,17 +320,30 @@ export class DragCanvas {
   };
 
   private centerOnNode(nodeId: string) {
-    this.alignMidlineToViewport();
+    // 获取画布实际可视区域
+    const canvasRect = this.host.getBoundingClientRect();
+    // 获取父容器（滚动容器）
+    const parent = this.host.parentElement;
+    let viewportWidth = canvasRect.width;
+    let viewportHeight = canvasRect.height;
+    let viewportLeft = canvasRect.left;
+    let viewportTop = canvasRect.top;
+    if (parent) {
+      const parentRect = parent.getBoundingClientRect();
+      viewportWidth = parentRect.width;
+      viewportHeight = parentRect.height;
+      viewportLeft = parentRect.left;
+      viewportTop = parentRect.top;
+    }
     const node = this.nodes.find((item) => item.id === nodeId);
     if (!node) return;
     const size = this.getNodeSize(nodeId);
-    const rect = this.host.getBoundingClientRect();
-    const scrollLeft = this.host.scrollLeft || 0;
-    const scrollTop = this.host.scrollTop || 0;
+    // 节点中心
     const centerX = node.x + size.width / 2;
     const centerY = node.y + size.height / 2;
-    this.panX = scrollLeft + rect.width / 2 - centerX * this.zoom;
-    this.panY = scrollTop + rect.height / 2 - centerY * this.zoom;
+    // 居中到父容器中心
+    this.panX = (viewportWidth / 2) - centerX * this.zoom;
+    this.panY = (viewportHeight / 2) - centerY * this.zoom;
     this.applyViewport();
   }
 
@@ -1175,17 +1189,37 @@ export class DragCanvas {
     this.render();
   }
 
+  // 新增：在进入关卡画布前记录入口块id
+  public recordEnterStageNode(nodeId: string) {
+    this.lastEnterStageNodeId = nodeId;
+  }
+
   private exitTo(level: number) {
     if (level < 0 || level >= this.flowStack.length) return;
     const target = this.flowStack[level];
     this.flowStack = this.flowStack.slice(0, level);
     this.nodes = target.nodes;
     this.edges = target.edges;
-    this.activeNodeId = null;
-    this.updateBreadcrumb();
-    this.layout();
-    this.render();
-    this.refresh();
+    // 回到主流程时模拟点击入口块
+    if (this.lastEnterStageNodeId) {
+      this.activeNodeId = null;
+      this.updateBreadcrumb();
+      this.layout();
+      this.render();
+      window.requestAnimationFrame(() => {
+        const el = this.nodesLayer.querySelector(`[data-node-id='${this.lastEnterStageNodeId}']`);
+        if (el) {
+          el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        }
+        this.lastEnterStageNodeId = null;
+      });
+    } else {
+      this.activeNodeId = null;
+      this.updateBreadcrumb();
+      this.layout();
+      this.render();
+      this.refresh();
+    }
   }
 
   private updateBreadcrumb() {

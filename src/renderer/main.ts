@@ -376,6 +376,16 @@ if (mapList) {
   mapCanvas.setExitCallback(() => {
     if (mapPanel) mapPanel.classList.add("is-hidden");
     if (configPanel) configPanel.classList.remove("is-hidden");
+    // 主动触发入口块居中
+    if (configCanvas && currentMapNodeId) {
+      configCanvas.recordEnterStageNode(currentMapNodeId);
+      // 立即触发 layout/render 并居中入口块
+      configCanvas.layout();
+      configCanvas.render();
+      setTimeout(() => {
+        configCanvas.centerOnNode(currentMapNodeId!);
+      }, 50);
+    }
     currentMapNodeId = null;
   });
 

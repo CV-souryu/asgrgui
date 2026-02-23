@@ -421,6 +421,9 @@ export class MapCanvas {
       settings.returnPortAfterBattle = false;
     } else if (blockId === "fleet") {
       settings.fleetNo = "1";
+    } else if (blockId === "resupply") {
+      settings.autoResupply = true;
+      settings.resupplyWhenEmpty = false;
     }
     return settings;
   }
@@ -808,8 +811,13 @@ export class MapCanvas {
   }
 
   private getSettingsSchema(blockId?: string): SettingsField[] {
-    // 资源点没有设置
-    if (blockId === "resupply") return [];
+    // 补给任务块设置项
+    if (blockId === "resupply") {
+      return [
+        { key: "autoResupply", label: "启用自动补给", type: "checkbox" },
+        { key: "resupplyWhenEmpty", label: "补给为空时补给", type: "checkbox" }
+      ];
+    }
     switch (blockId) {
       case "sortie":
         // 战斗节点设置包含：
@@ -845,6 +853,17 @@ export class MapCanvas {
 
     if (node.blockId === "sortie") {
       return this.buildSortieSettings(node, isDetour);
+    }
+
+    // 补给任务块特殊渲染
+    if (node.blockId === "resupply") {
+      const auto = node.settings?.autoResupply === true;
+      const empty = node.settings?.resupplyWhenEmpty === true;
+      // 启用自动补给复选框
+      const autoHtml = `<label class="checkbox checkbox-align"><span>启用自动补给</span><input type="checkbox" data-field="autoResupply" ${auto ? "checked" : ""} /></label>`;
+      // 补给为空时补给复选框，仅在未启用自动补给时显示
+      const emptyHtml = !auto ? `<label class="checkbox checkbox-align"><span>补给为空时补给</span><input type="checkbox" data-field="resupplyWhenEmpty" ${empty ? "checked" : ""} /></label>` : "";
+      return [autoHtml, emptyHtml].filter(Boolean);
     }
 
     return schema.map(field => this.renderSettingField(node, field));
@@ -1233,6 +1252,16 @@ export class MapCanvas {
         <span class="node-sub">${this.getNodeSummary(node)}</span>
         ${isSelected && hasSettings ? `<div class="node-settings">${settings.join("")}</div>` : ""}
       `;
+      // 补给任务块设置项动态显示
+      if (node.blockId === "resupply" && isSelected) {
+        const autoInput = el.querySelector("input[data-field='autoResupply']") as HTMLInputElement | null;
+        if (autoInput) {
+          autoInput.addEventListener("change", () => {
+            node.settings!.autoResupply = autoInput.checked;
+            this.render();
+          });
+        }
+      }
 
       el.addEventListener("click", (event) => {
         event.stopPropagation();

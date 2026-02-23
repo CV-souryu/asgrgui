@@ -10,6 +10,7 @@ export type DragNode = {
   children?: Array<{ label: string; blockId?: string }>;
   groupFlow?: { nodes: DragNode[]; edges: DragEdge[] };
   mapKey?: string;
+  locked?: boolean;
 };
 
 export type DragEdge = {
