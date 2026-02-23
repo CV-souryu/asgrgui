@@ -400,6 +400,9 @@ export class MapCanvas {
     const target = event.target as HTMLElement | null;
     if (target?.closest(".demo-node")) return;
     if (this.activeNodeId) {
+      // 清除之前选中节点的尺寸缓存，确保连线使用正确的基础尺寸
+      this.measuredSizes.delete(this.activeNodeId);
+      this.nodeSizes.delete(this.activeNodeId);
       this.activeNodeId = null;
       this.render();
     }
@@ -740,6 +743,11 @@ export class MapCanvas {
         const target = event.target as HTMLElement | null;
         if (target?.closest("input, select, label")) return;
         if (this.activeNodeId !== node.id) {
+          // 清除之前选中节点的尺寸缓存
+          if (this.activeNodeId) {
+            this.measuredSizes.delete(this.activeNodeId);
+            this.nodeSizes.delete(this.activeNodeId);
+          }
           this.activeNodeId = node.id;
           this.render();
         }
@@ -811,8 +819,13 @@ export class MapCanvas {
       const target = this.nodes.find((node) => node.id === edge.to);
       if (!source || !target) return;
 
-      const sourceSize = this.getNodeSize(source.id);
-      const targetSize = this.getNodeSize(target.id);
+      // 地图画布使用固定的基础尺寸计算连线位置，不受节点选中状态影响
+      const getBaseSize = (blockId?: string) => {
+        const width = blockId === "sortie" ? 96 : blockId === "fleet" || blockId === "resupply" ? 110 : this.options.nodeWidth;
+        return { width, height: this.options.nodeHeight };
+      };
+      const sourceSize = getBaseSize(source.blockId);
+      const targetSize = getBaseSize(target.blockId);
       const startX = source.x + sourceSize.width;
       const startY = source.y + sourceSize.height / 2;
       const endX = target.x;
