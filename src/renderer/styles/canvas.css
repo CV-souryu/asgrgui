@@ -277,12 +277,13 @@
 }
 
 .demo-node .node-settings .checkbox-align {
-  grid-template-columns: var(--node-label-width, 64px) 1fr;
+  grid-template-columns: minmax(100px, auto) 1fr;
   display: grid;
 }
 
 .demo-node .node-settings .checkbox-align input[type="checkbox"] {
   justify-self: start;
+  margin-left: 4px;
 }
 
 .demo-node.is-selected .node-settings {
