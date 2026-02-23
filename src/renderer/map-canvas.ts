@@ -211,6 +211,30 @@ export class MapCanvas {
     };
 
     const mapNodes = this.nodes.filter((node) => node.mapKey);
+    
+    // 如果没有地图节点，使用默认位置
+    if (mapNodes.length === 0) {
+      const fleetNode: DragNode = {
+        id: "map_fleet",
+        label: "编队",
+        x: zeroNode.x - 200,
+        y: zeroNode.y,
+        blockId: "fleet",
+        settings: this.initNodeSettings("fleet"),
+        locked: true
+      };
+      const resupplyNode: DragNode = {
+        id: "map_resupply",
+        label: "补给",
+        x: zeroNode.x - 100,
+        y: zeroNode.y,
+        blockId: "resupply",
+        settings: this.initNodeSettings("resupply"),
+        locked: true
+      };
+      return { fleetNode, resupplyNode };
+    }
+
     const mapRects = mapNodes.map((node) => {
       const width = getBaseWidth(node.blockId);
       return { x1: node.x, y1: node.y, x2: node.x + width, y2: node.y + nodeHeight };
@@ -328,6 +352,30 @@ export class MapCanvas {
 
     candidates.sort((a, b) => a.score - b.score);
     const best = candidates[0];
+    if (!best) {
+      // 如果没有找到合适的位置，使用默认位置
+      const defaultFleetPos = { x: zeroNode.x - 200, y: zeroNode.y };
+      const defaultResupplyPos = { x: zeroNode.x - 100, y: zeroNode.y };
+      const fleetNode: DragNode = {
+        id: "map_fleet",
+        label: "编队",
+        x: defaultFleetPos.x,
+        y: defaultFleetPos.y,
+        blockId: "fleet",
+        settings: this.initNodeSettings("fleet"),
+        locked: true
+      };
+      const resupplyNode: DragNode = {
+        id: "map_resupply",
+        label: "补给",
+        x: defaultResupplyPos.x,
+        y: defaultResupplyPos.y,
+        blockId: "resupply",
+        settings: this.initNodeSettings("resupply"),
+        locked: true
+      };
+      return { fleetNode, resupplyNode };
+    }
     const fleetNode: DragNode = {
       id: "map_fleet",
       label: "编队",
@@ -356,11 +404,18 @@ export class MapCanvas {
       settings.night = data.night ?? false;
       settings.battlePoint = "";
       settings.formation = "";
+      // 敌方阵容检测相关
       settings.enemyDetect = false;
       settings.enemyThreshold = "0";
       settings.enemyConditions = [];
       settings.enemyAction = "撤退";
       settings.detourFailAction = "退出游戏";
+      // 迂回条件相关
+      settings.detourThreshold = "0";
+      settings.detourConditions = [];
+      settings.detourAction = "返回";
+      settings.detourFailAction2 = "退出游戏";
+      // 其他设置
       settings.remoteSupport = false;
       settings.nightBattle = false;
     } else if (blockId === "fleet") {
@@ -470,21 +525,21 @@ export class MapCanvas {
     return { width, height, labelWidth };
   }
 
-  private getSettingsSchema(blockId?: string, isDetour?: boolean): SettingsField[] {
+  private getSettingsSchema(blockId?: string): SettingsField[] {
     // 资源点没有设置
     if (blockId === "resupply") return [];
-    // 迂回点的战斗节点只有阵型设置
-    if (isDetour && blockId === "sortie") {
-      return [
-        { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] }
-      ];
-    }
     switch (blockId) {
       case "sortie":
+        // 战斗节点设置包含：迂回条件（如适用）、敌方检测条件、阵型、夜战、远程支援
         return [
+          { key: "detourThreshold", label: "返回条件数", type: "text", placeholder: "0" },
+          { key: "detourAction", label: "满足条件时", type: "select", options: ["返回", "继续"] },
           { key: "enemyDetect", label: "敌方阵容检测", type: "checkbox" },
           { key: "enemyThreshold", label: "触发条件数", type: "text", placeholder: "0" },
-          { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] }
+          { key: "enemyAction", label: "满足条件时", type: "select", options: ["撤退", "迂回"] },
+          { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] },
+          { key: "nightBattle", label: "进入夜战", type: "checkbox" },
+          { key: "remoteSupport", label: "开启远程支援", type: "checkbox" }
         ];
       case "fleet":
         return [
@@ -498,7 +553,7 @@ export class MapCanvas {
 
   private buildSettingsHtml(node: DragNode): string[] {
     const isDetour = node.settings?.detour === true;
-    const schema = this.getSettingsSchema(node.blockId, isDetour);
+    const schema = this.getSettingsSchema(node.blockId);
     if (schema.length === 0) return [];
 
     if (node.blockId === "sortie") {
@@ -542,12 +597,18 @@ export class MapCanvas {
   }
 
   private buildSortieSettings(node: DragNode, isDetour: boolean): string[] {
-    const enemyDetect = node.settings?.enemyDetect === true || isDetour; // 迂回点默认展开敌方检测设置
+    const enemyDetect = node.settings?.enemyDetect === true;
     const enemyThreshold = (node.settings?.enemyThreshold as string) ?? "0";
-    const conditions = this.getEnemyConditions(node);
-    // 迂回点使用"返回"相关标签，普通点使用"撤退/迂回"
-    const enemyAction = (node.settings?.enemyAction as string) ?? (isDetour ? "返回" : "撤退");
+    const enemyConditions = this.getEnemyConditions(node);
+    const enemyAction = (node.settings?.enemyAction as string) ?? "撤退";
     const detourFailAction = (node.settings?.detourFailAction as string) ?? "退出游戏";
+    
+    // 迂回条件相关设置（独立于敌方检测）
+    const detourThreshold = (node.settings?.detourThreshold as string) ?? "0";
+    const detourConditions = this.getDetourConditions(node);
+    const detourAction = (node.settings?.detourAction as string) ?? "返回";
+    const detourFailAction2 = (node.settings?.detourFailAction2 as string) ?? "退出游戏";
+    
     const formation = node.settings?.formation as string | undefined;
     const remoteSupport = node.settings?.remoteSupport === true;
     const nightBattle = node.settings?.nightBattle === true;
@@ -555,31 +616,61 @@ export class MapCanvas {
       .map((option) => `<option ${formation === option ? "selected" : ""}>${option}</option>`)
       .join("");
 
-    // 敌方检测条件部分
+    // 迂回点显示迂回条件设置（始终显示）
+    const detourSection = isDetour
+      ? `
+        <label>
+          <span>返回条件数</span>
+          <div class="enemy-threshold">
+            <input type="number" min="0" step="1" data-field="detourThreshold" value="${detourThreshold}" />
+            <button class="detour-add" type="button">+</button>
+          </div>
+        </label>
+        <div class="detour-conditions">
+          ${detourConditions.map((cond, index) => this.renderDetourCondition(cond, index)).join("")}
+        </div>
+        <label>
+          <span>满足条件时</span>
+          <select data-field="detourAction">
+            <option ${detourAction === "返回" ? "selected" : ""}>返回</option>
+            <option ${detourAction === "继续" ? "selected" : ""}>继续</option>
+          </select>
+        </label>
+        ${detourAction === "返回" ? `
+          <label>
+            <span>返回失败时</span>
+            <select data-field="detourFailAction2">
+              <option ${detourFailAction2 === "退出游戏" ? "selected" : ""}>退出游戏</option>
+              <option ${detourFailAction2 === "继续战斗" ? "selected" : ""}>继续战斗</option>
+            </select>
+          </label>
+        ` : ""}
+      `
+      : "";
+
+    // 敌方阵容检测条件部分（独立于迂回条件）
     const enemySection = enemyDetect
       ? `
         <label>
-          <span>${isDetour ? "返回条件数" : "触发条件数"}</span>
+          <span>触发条件数</span>
           <div class="enemy-threshold">
             <input type="number" min="0" step="1" data-field="enemyThreshold" value="${enemyThreshold}" />
             <button class="enemy-add" type="button">+</button>
           </div>
         </label>
         <div class="enemy-conditions">
-          ${conditions.map((cond, index) => this.renderEnemyCondition(cond, index)).join("")}
+          ${enemyConditions.map((cond, index) => this.renderEnemyCondition(cond, index)).join("")}
         </div>
         <label>
           <span>满足条件时</span>
           <select data-field="enemyAction">
-            ${isDetour 
-              ? `<option ${enemyAction === "返回" ? "selected" : ""}>返回</option><option ${enemyAction === "继续" ? "selected" : ""}>继续</option>`
-              : `<option ${enemyAction === "撤退" ? "selected" : ""}>撤退</option><option ${enemyAction === "迂回" ? "selected" : ""}>迂回</option>`
-            }
+            <option ${enemyAction === "撤退" ? "selected" : ""}>撤退</option>
+            <option ${enemyAction === "迂回" ? "selected" : ""}>迂回</option>
           </select>
         </label>
-        ${enemyAction === "迂回" || (isDetour && enemyAction === "返回") ? `
+        ${enemyAction === "迂回" ? `
           <label>
-            <span>${isDetour ? "返回失败时" : "迂回失败时"}</span>
+            <span>迂回失败时</span>
             <select data-field="detourFailAction">
               <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
               <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
@@ -590,12 +681,10 @@ export class MapCanvas {
       : "";
 
     return [
-      // 迂回点显示提示标签
-      isDetour ? `<label class="checkbox"><span>本点为迂回点</span></label>` : "",
-      // 敌方阵容检测复选框（迂回点默认勾选且不可取消，或显示为只读）
-      isDetour 
-        ? `<label class="checkbox"><span>敌方阵容检测</span><input type="checkbox" checked disabled /></label>`
-        : `<label class="checkbox"><span>敌方阵容检测</span><input type="checkbox" data-field="enemyDetect" ${enemyDetect ? "checked" : ""} /></label>`,
+      // 迂回点的迂回条件设置（始终显示）
+      detourSection,
+      // 敌方阵容检测复选框（所有节点都可勾选）
+      `<label class="checkbox"><span>敌方阵容检测</span><input type="checkbox" data-field="enemyDetect" ${enemyDetect ? "checked" : ""} /></label>`,
       enemySection,
       `<label><span>战斗阵型</span><select data-field="formation">${formationOptions}</select></label>`,
       `<label class="checkbox"><span>进入夜战</span><input type="checkbox" data-field="nightBattle" ${nightBattle ? "checked" : ""} /></label>`,
@@ -605,6 +694,14 @@ export class MapCanvas {
 
   private getEnemyConditions(node: DragNode) {
     const raw = node.settings?.enemyConditions;
+    if (Array.isArray(raw)) {
+      return raw as Array<{ metric: string; shipType: string; operator: string; value: string }>;
+    }
+    return [];
+  }
+
+  private getDetourConditions(node: DragNode) {
+    const raw = node.settings?.detourConditions;
     if (Array.isArray(raw)) {
       return raw as Array<{ metric: string; shipType: string; operator: string; value: string }>;
     }
@@ -641,7 +738,38 @@ export class MapCanvas {
     `;
   }
 
+  private renderDetourCondition(cond: { metric: string; shipType: string; operator: string; value: string }, index: number) {
+    const metricOptions = ["船型", "总等级", "船数", "旗舰等级", "旗舰类型", "旗舰航速", "最低航速", "最高航速", "平均航速", "总幸运"];
+    const shipTypeOptions = ["所有", "航母", "轻母", "装母", "战列", "航战", "战巡", "重巡", "航巡", "雷巡", "轻巡", "重炮", "驱逐", "导潜", "潜艇", "炮潜", "补给", "导驱", "防驱", "导巡", "防巡", "大巡", "导战", "其他"];
+    const operatorList = [">=", "<="];
+
+    const metricSelect = metricOptions.map((option) => `<option ${cond.metric === option ? "selected" : ""}>${option}</option>`).join("");
+    const shipOptions = shipTypeOptions.map((option) => `<option ${cond.shipType === option ? "selected" : ""}>${option}</option>`).join("");
+    const operatorOptions = operatorList.map((option) => `<option ${cond.operator === option ? "selected" : ""}>${option}</option>`).join("");
+
+    const isSimple = cond.metric === "旗舰类型";
+    const hideShipType = ["旗舰等级", "总等级", "旗舰航速", "最高航速", "最低航速", "平均航速"].includes(cond.metric);
+    const allowDecimal = ["旗舰航速", "最高航速", "最低航速", "平均航速"].includes(cond.metric);
+    let minValue = "1";
+    let maxValue = "";
+    if (cond.metric === "总等级") maxValue = "660";
+    else if (cond.metric === "船数") { minValue = "0"; maxValue = "6"; }
+    else if (cond.metric === "旗舰等级") maxValue = "110";
+    const stepValue = allowDecimal ? "0.1" : "1";
+
+    return `
+      <div class="condition-row${isSimple ? " is-simple" : ""}" data-index="${index}">
+        <select data-detour-index="${index}" data-detour-key="metric">${metricSelect}</select>
+        ${hideShipType ? "" : `<select data-detour-index="${index}" data-detour-key="shipType">${shipOptions}</select>`}
+        ${isSimple ? "" : `<select data-detour-index="${index}" data-detour-key="operator">${operatorOptions}</select>`}
+        ${isSimple ? "" : `<input type="number" min="${minValue}" ${maxValue ? `max="${maxValue}"` : ""} step="${stepValue}" data-detour-index="${index}" data-detour-key="value" value="${cond.value}" />`}
+        <button class="detour-cond-remove" type="button" data-detour-index="${index}">×</button>
+      </div>
+    `;
+  }
+
   private bindEnemyConditionControls(container: HTMLElement, node: DragNode) {
+    // 敌方阵容检测条件绑定
     const addButton = container.querySelector<HTMLButtonElement>(".enemy-add");
     addButton?.addEventListener("click", () => {
       const conditions = this.getEnemyConditions(node);
@@ -669,6 +797,39 @@ export class MapCanvas {
         if (!conditions[index]) return;
         conditions[index] = { ...conditions[index], [key]: input.value };
         node.settings!.enemyConditions = conditions;
+        this.persistNodeSettings(node);
+        this.render();
+      });
+    });
+
+    // 迂回条件绑定
+    const detourAddButton = container.querySelector<HTMLButtonElement>(".detour-add");
+    detourAddButton?.addEventListener("click", () => {
+      const conditions = this.getDetourConditions(node);
+      conditions.push({ metric: "船数", shipType: "驱逐", operator: ">=", value: "1" });
+      node.settings!.detourConditions = conditions;
+      this.persistNodeSettings(node);
+      this.render();
+    });
+
+    container.querySelectorAll<HTMLButtonElement>(".detour-cond-remove").forEach((button) => {
+      button.addEventListener("click", () => {
+        const index = Number(button.dataset.detourIndex);
+        const conditions = this.getDetourConditions(node).filter((_, idx) => idx !== index);
+        node.settings!.detourConditions = conditions;
+        this.persistNodeSettings(node);
+        this.render();
+      });
+    });
+
+    container.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-detour-index]").forEach((input) => {
+      input.addEventListener("change", () => {
+        const index = Number(input.dataset.detourIndex);
+        const key = input.dataset.detourKey as "metric" | "shipType" | "operator" | "value";
+        const conditions = this.getDetourConditions(node);
+        if (!conditions[index]) return;
+        conditions[index] = { ...conditions[index], [key]: input.value };
+        node.settings!.detourConditions = conditions;
         this.persistNodeSettings(node);
         this.render();
       });
@@ -704,13 +865,15 @@ export class MapCanvas {
     let maxY = 0;
 
     this.nodes.forEach((node) => {
-      const schema = this.getSettingsSchema(node.blockId, node.settings?.detour === true);
+      let size = { width: this.options.nodeWidth, height: this.options.nodeHeight, labelWidth: 64 };
+      try {
+      const schema = this.getSettingsSchema(node.blockId);
       if (!node.settings) {
         node.settings = this.initNodeSettings(node.blockId, this.mapData?.[node.mapKey ?? ""]);
       }
       const settings = this.buildSettingsHtml(node);
       const hasSettings = settings.length > 0;
-      const size = this.calcNodeSize(schema, this.activeNodeId === node.id && hasSettings);
+      size = this.calcNodeSize(schema, this.activeNodeId === node.id && hasSettings);
 
       const el = document.createElement("div");
       el.className = "demo-node";
@@ -824,6 +987,9 @@ export class MapCanvas {
       }
       maxX = Math.max(maxX, node.x + measuredWidth);
       maxY = Math.max(maxY, node.y + measuredHeight);
+      } catch (error) {
+        console.error('Error rendering node:', node.id, error);
+      }
     });
 
     // 渲染连线
@@ -886,10 +1052,12 @@ export class MapCanvas {
         const formation = (node.settings?.formation as string) || "";
         const nightBattle = node.settings?.nightBattle === true;
         const isDetour = node.settings?.detour === true;
+        const enemyDetect = node.settings?.enemyDetect === true;
         if (node.mapKey === "0") return "";
         const parts: string[] = [];
         if (formation) parts.push(formation);
         if (isDetour) parts.push("迂回");
+        if (enemyDetect) parts.push("检测");
         if (nightBattle) parts.push("夜战");
         return parts.join(" ");
       }
