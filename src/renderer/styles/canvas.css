@@ -154,6 +154,78 @@
   min-width: 110px;
 }
 
+/* 地图节点类型样式 */
+.demo-node.is-start,
+.demo-node.is-map-start {
+  border-color: #22c55e;
+  background: #f0fdf4;
+}
+
+.demo-node.is-map-boss {
+  border-color: #ef4444;
+  background: #fef2f2;
+}
+
+.demo-node.is-map-resource {
+  border-color: #eab308;
+  background: #fefce8;
+}
+
+.demo-node.is-map-normal {
+  border-color: #3b82f6;
+  background: #eff6ff;
+}
+
+/* 迂回点样式 - 橙色虚线边框 */
+.demo-node.is-detour {
+  border-style: dashed;
+  border-color: #f97316;
+  background: #fff7ed;
+}
+
+/* 夜战点样式 - 紫色标记 */
+.demo-node.is-night {
+  border-color: #a855f7;
+  background: #faf5ff;
+}
+
+/* 迂回+夜战组合样式 */
+.demo-node.is-detour.is-night {
+  border-color: #ec4899;
+  background: linear-gradient(135deg, #fff7ed 50%, #faf5ff 50%);
+}
+
+/* 类型标识徽章 */
+.type-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.type-badge.is-boss {
+  background: #ef4444;
+  color: #fff;
+}
+
+.type-badge.is-resource {
+  background: #eab308;
+  color: #fff;
+}
+
+.type-badge.is-detour {
+  background: #f97316;
+  color: #fff;
+}
+
+.type-badge.is-night {
+  background: #a855f7;
+  color: #fff;
+}
+
 .demo-node .node-settings {
   display: none;
   width: 100%;
