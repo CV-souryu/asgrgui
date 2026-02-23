@@ -409,12 +409,12 @@ export class MapCanvas {
       settings.enemyThreshold = "0";
       settings.enemyConditions = [];
       settings.enemyAction = "撤退";
-      settings.detourFailAction = "退出游戏";
-      // 迂回条件相关
+      settings.enemyDetourFailAction = "退出游戏";
+      // 迂回/返回条件相关（始终可用）
       settings.detourThreshold = "0";
       settings.detourConditions = [];
-      settings.detourAction = "返回";
-      settings.detourFailAction2 = "退出游戏";
+      settings.detourAction = "迂回";
+      settings.detourFailAction = "退出游戏";
       // 其他设置
       settings.remoteSupport = false;
       settings.nightBattle = false;
@@ -530,13 +530,17 @@ export class MapCanvas {
     if (blockId === "resupply") return [];
     switch (blockId) {
       case "sortie":
-        // 战斗节点设置包含：迂回条件（如适用）、敌方检测条件、阵型、夜战、远程支援
+        // 战斗节点设置包含：
+        // - 敌方阵容检测条件（复选框控制）
+        // - 迂回/返回条件（始终显示）
+        // - 阵型、夜战、远程支援
         return [
-          { key: "detourThreshold", label: "返回条件数", type: "text", placeholder: "0" },
-          { key: "detourAction", label: "满足条件时", type: "select", options: ["返回", "继续"] },
           { key: "enemyDetect", label: "敌方阵容检测", type: "checkbox" },
           { key: "enemyThreshold", label: "触发条件数", type: "text", placeholder: "0" },
           { key: "enemyAction", label: "满足条件时", type: "select", options: ["撤退", "迂回"] },
+          { key: "detourThreshold", label: "返回条件数", type: "text", placeholder: "0" },
+          { key: "detourAction", label: "满足条件时", type: "select", options: ["迂回", "继续"] },
+          { key: "detourFailAction", label: "迂回失败时", type: "select", options: ["退出游戏", "继续战斗"] },
           { key: "formation", label: "战斗阵型", type: "select", options: ["单纵", "复纵", "轮形", "梯形", "单横"] },
           { key: "nightBattle", label: "进入夜战", type: "checkbox" },
           { key: "remoteSupport", label: "开启远程支援", type: "checkbox" }
@@ -601,13 +605,13 @@ export class MapCanvas {
     const enemyThreshold = (node.settings?.enemyThreshold as string) ?? "0";
     const enemyConditions = this.getEnemyConditions(node);
     const enemyAction = (node.settings?.enemyAction as string) ?? "撤退";
-    const detourFailAction = (node.settings?.detourFailAction as string) ?? "退出游戏";
+    const enemyDetourFailAction = (node.settings?.enemyDetourFailAction as string) ?? "退出游戏";
     
-    // 迂回条件相关设置（独立于敌方检测）
+    // 迂回/返回条件相关设置（始终显示）
     const detourThreshold = (node.settings?.detourThreshold as string) ?? "0";
     const detourConditions = this.getDetourConditions(node);
-    const detourAction = (node.settings?.detourAction as string) ?? "返回";
-    const detourFailAction2 = (node.settings?.detourFailAction2 as string) ?? "退出游戏";
+    const detourAction = (node.settings?.detourAction as string) ?? "迂回";
+    const detourFailAction = (node.settings?.detourFailAction as string) ?? "退出游戏";
     
     const formation = node.settings?.formation as string | undefined;
     const remoteSupport = node.settings?.remoteSupport === true;
@@ -616,39 +620,7 @@ export class MapCanvas {
       .map((option) => `<option ${formation === option ? "selected" : ""}>${option}</option>`)
       .join("");
 
-    // 迂回点显示迂回条件设置（始终显示）
-    const detourSection = isDetour
-      ? `
-        <label>
-          <span>返回条件数</span>
-          <div class="enemy-threshold">
-            <input type="number" min="0" step="1" data-field="detourThreshold" value="${detourThreshold}" />
-            <button class="detour-add" type="button">+</button>
-          </div>
-        </label>
-        <div class="detour-conditions">
-          ${detourConditions.map((cond, index) => this.renderDetourCondition(cond, index)).join("")}
-        </div>
-        <label>
-          <span>满足条件时</span>
-          <select data-field="detourAction">
-            <option ${detourAction === "返回" ? "selected" : ""}>返回</option>
-            <option ${detourAction === "继续" ? "selected" : ""}>继续</option>
-          </select>
-        </label>
-        ${detourAction === "返回" ? `
-          <label>
-            <span>返回失败时</span>
-            <select data-field="detourFailAction2">
-              <option ${detourFailAction2 === "退出游戏" ? "selected" : ""}>退出游戏</option>
-              <option ${detourFailAction2 === "继续战斗" ? "selected" : ""}>继续战斗</option>
-            </select>
-          </label>
-        ` : ""}
-      `
-      : "";
-
-    // 敌方阵容检测条件部分（独立于迂回条件）
+    // 敌方阵容检测条件部分（勾选后显示）
     const enemySection = enemyDetect
       ? `
         <label>
@@ -671,21 +643,53 @@ export class MapCanvas {
         ${enemyAction === "迂回" ? `
           <label>
             <span>迂回失败时</span>
-            <select data-field="detourFailAction">
-              <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
-              <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
+            <select data-field="enemyDetourFailAction">
+              <option ${enemyDetourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
+              <option ${enemyDetourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
             </select>
           </label>
         ` : ""}
       `
       : "";
 
+    // 迂回条件设置（始终显示）
+    const detourSection = `
+      <label>
+        <span>迂回条件数</span>
+        <div class="enemy-threshold">
+          <input type="number" min="0" step="1" data-field="detourThreshold" value="${detourThreshold}" />
+          <button class="detour-add" type="button">+</button>
+        </div>
+      </label>
+      <div class="detour-conditions">
+        ${detourConditions.map((cond, index) => this.renderDetourCondition(cond, index)).join("")}
+      </div>
+      <label>
+        <span>满足条件时</span>
+        <select data-field="detourAction">
+          <option ${detourAction === "迂回" ? "selected" : ""}>迂回</option>
+          <option ${detourAction === "继续" ? "selected" : ""}>继续</option>
+        </select>
+      </label>
+      ${detourAction === "迂回" ? `
+        <label>
+          <span>迂回失败时</span>
+          <select data-field="detourFailAction">
+            <option ${detourFailAction === "退出游戏" ? "selected" : ""}>退出游戏</option>
+            <option ${detourFailAction === "继续战斗" ? "selected" : ""}>继续战斗</option>
+          </select>
+        </label>
+      ` : ""}
+    `;
+
     return [
-      // 迂回点的迂回条件设置（始终显示）
-      detourSection,
-      // 敌方阵容检测复选框（所有节点都可勾选）
+      // 敌方阵容检测复选框
       `<label class="checkbox"><span>敌方阵容检测</span><input type="checkbox" data-field="enemyDetect" ${enemyDetect ? "checked" : ""} /></label>`,
+      // 敌方检测条件（勾选后显示）
       enemySection,
+      // 迂回条件（始终显示）
+      detourSection,
+      // 其他设置
       `<label><span>战斗阵型</span><select data-field="formation">${formationOptions}</select></label>`,
       `<label class="checkbox"><span>进入夜战</span><input type="checkbox" data-field="nightBattle" ${nightBattle ? "checked" : ""} /></label>`,
       `<label class="checkbox"><span>开启远程支援</span><input type="checkbox" data-field="remoteSupport" ${remoteSupport ? "checked" : ""} /></label>`
