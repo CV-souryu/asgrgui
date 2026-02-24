@@ -881,8 +881,8 @@ export class MapCanvas {
       for (let i = 0; i < 6; i++) {
         // 旗舰行数字用透明色占位，其他行显示数字
         const shipLabel = i === 0
-          ? '<span style="display:inline-block;width:2em;text-align:right;color:transparent;">1</span>旗舰'
-          : `<span style="display:inline-block;width:2em;text-align:right;">${i + 1}</span>舰船${i + 1}`;
+          ? '<span style="display:inline-block;width:2em;text-align:right;">1</span>旗舰'
+          : `<span style="display:inline-block;width:2em;text-align:right;">${i + 1}</span>舰船`;
         shipRows.push(`
           <div class="fleet-row" style="display:flex;align-items:center;gap:8px;">
             <span style="min-width:4.5em;">${shipLabel}</span>
@@ -891,9 +891,7 @@ export class MapCanvas {
           </div>
         `);
       }
-      // 提示文字
-      const tip = `<div class="fleet-tip">点击“设置舰船”可选择或调整该位置舰船，点击“设置装备”可配置该舰船携带的装备。</div>`;
-      return [fleetSelect, ...shipRows, tip];
+      return [fleetSelect, ...shipRows];
     }
 
     return schema.map(field => this.renderSettingField(node, field));
@@ -1402,7 +1400,9 @@ export class MapCanvas {
               minWidth?: number;
               exclude?: string[]; // 互斥项
             }) {
-              const { root, options, selected, onChange, placeholder = "请选择", minWidth = 220, exclude = [] } = params;
+              // 固定宽度，所有标签框统一
+              const FIXED_WIDTH = 260;
+              const { root, options, selected, onChange, placeholder = "请选择", minWidth = FIXED_WIDTH, exclude = [] } = params;
               root.innerHTML = '';
               root.style.position = 'relative';
               root.style.minWidth = minWidth + 'px';
@@ -1424,8 +1424,28 @@ export class MapCanvas {
               input.style.background = '#fff';
               input.style.cursor = 'pointer';
               input.style.padding = '2px 6px 2px 6px';
+              input.style.width = FIXED_WIDTH + 'px';
+              // 下拉区
+              let dropdown = root.querySelector('.tagselect-dropdown') as HTMLDivElement;
+              if (!dropdown) {
+                dropdown = document.createElement('div');
+                dropdown.className = 'tagselect-dropdown';
+                root.appendChild(dropdown);
+              }
+              // 下拉区获得焦点时不收起（必须在dropdown赋值后绑定）
+              dropdown.onmousedown = e => {
+                e.preventDefault();
+              };
               input.onclick = e => showDropdown();
-              input.onblur = e => setTimeout(hideDropdown, 200);
+              // 只在点击下拉区外时收起
+              input.onblur = e => {
+                setTimeout(() => {
+                  const active = document.activeElement as HTMLElement;
+                  if (!dropdown.contains(active)) {
+                    hideDropdown();
+                  }
+                }, 200);
+              };
               // 标签区
               if (selected.length === 0) {
                 const ph = document.createElement('span');
@@ -1457,7 +1477,7 @@ export class MapCanvas {
                 close.onclick = (ev: MouseEvent) => {
                   ev.stopPropagation();
                   onChange(selected.filter((t: string) => t !== type));
-                  hideDropdown();
+                  // 不收起下拉
                 };
                 tag.appendChild(close);
                 input.appendChild(tag);
@@ -1474,16 +1494,9 @@ export class MapCanvas {
               clearBtn.style.borderRadius = '4px';
               clearBtn.style.cursor = 'pointer';
               clearBtn.style.padding = '2px 10px';
-              clearBtn.onclick = e => { onChange([]); hideDropdown(); };
+              clearBtn.onclick = e => { onChange([]); /* 不收起下拉 */ };
               row.appendChild(clearBtn);
               root.appendChild(row);
-              // 下拉区
-              let dropdown = root.querySelector('.tagselect-dropdown') as HTMLDivElement;
-              if (!dropdown) {
-                dropdown = document.createElement('div');
-                dropdown.className = 'tagselect-dropdown';
-                root.appendChild(dropdown);
-              }
               dropdown.innerHTML = '';
               dropdown.style.position = 'absolute';
               dropdown.style.background = '#fff';
@@ -1527,7 +1540,7 @@ export class MapCanvas {
                 opt.onmouseleave = () => { opt.style.background = ''; };
                 opt.onclick = (e) => {
                   onChange([...selected, type]);
-                  hideDropdown();
+                  // 不再hideDropdown，保持下拉展开
                 };
                 dropdown.appendChild(opt);
               });
