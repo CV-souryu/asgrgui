@@ -33,6 +33,26 @@ export default defineConfig({
           next();
         });
       }
+    },
+    {
+      name: "serve-resource-maps",
+      configureServer(server) {
+        const resourceMapsDir = path.resolve(__dirname, "resource/maps");
+        server.middlewares.use((req, res, next) => {
+          const url = req.url ?? "";
+          if (url.startsWith("/resource/maps/") && url.endsWith(".json")) {
+            const fileName = url.slice("/resource/maps/".length);
+            const filePath = path.join(resourceMapsDir, fileName);
+            if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+              res.setHeader("Content-Type", "application/json");
+              res.setHeader("Access-Control-Allow-Origin", "*");
+              fs.createReadStream(filePath).pipe(res);
+              return;
+            }
+          }
+          next();
+        });
+      }
     }
   ],
   build: {

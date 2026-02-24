@@ -30,8 +30,8 @@ type DropCandidate =
 type MapSettingsCallback = (nodeId: string, stageName: string) => void;
 
 export class DragCanvas {
-    private lastEnterStageNodeId: string | null = null;
-  private host: HTMLElement;
+  public lastEnterStageNodeId: string | null = null;
+  public host: HTMLElement;
   private options: DragCanvasOptions;
   private nodesLayer: HTMLDivElement;
   private connectionsLayer: SVGSVGElement;
@@ -61,6 +61,8 @@ export class DragCanvas {
   private midlineOverride: number | null = null;
   private pendingCenterNodeId: string | null = null;
   private mapSettingsCallback: MapSettingsCallback | null = null;
+  // 保存视图状态，用于进入关卡地图前后恢复
+  private savedViewState: { panX: number; panY: number; zoom: number; activeNodeId: string | null; midline: number } | null = null;
 
   constructor(host: HTMLElement, options: DragCanvasOptions) {
     this.host = host;
@@ -88,6 +90,37 @@ export class DragCanvas {
 
   public setMapSettingsCallback(callback: MapSettingsCallback) {
     this.mapSettingsCallback = callback;
+  }
+
+  // 保存当前视图状态（进入关卡地图前调用）
+  public saveViewState() {
+    this.savedViewState = {
+      panX: this.panX,
+      panY: this.panY,
+      zoom: this.zoom,
+      activeNodeId: this.activeNodeId,
+      midline: this.midline
+    };
+  }
+
+  // 恢复之前保存的视图状态（从关卡地图返回时调用）
+  public restoreViewState(): boolean {
+    if (this.savedViewState) {
+      this.panX = this.savedViewState.panX;
+      this.panY = this.savedViewState.panY;
+      this.zoom = this.savedViewState.zoom;
+      this.activeNodeId = this.savedViewState.activeNodeId;
+      this.midline = this.savedViewState.midline;
+      this.midlineOverride = null;
+      this.applyViewport();
+      return true;
+    }
+    return false;
+  }
+
+  // 清除保存的视图状态
+  public clearSavedViewState() {
+    this.savedViewState = null;
   }
 
   private init() {
@@ -119,7 +152,7 @@ export class DragCanvas {
     return types.length === 0;
   }
 
-  private applyViewport() {
+  public applyViewport() {
     const transform = `translate(${this.panX}px, ${this.panY}px) scale(${this.zoom})`;
     this.nodesLayer.style.transform = transform;
     this.connectionsLayer.style.transform = transform;
@@ -319,21 +352,15 @@ export class DragCanvas {
     }
   };
 
-  private centerOnNode(nodeId: string) {
+  public centerOnNode(nodeId: string) {
     // 获取画布实际可视区域
     const canvasRect = this.host.getBoundingClientRect();
     // 获取父容器（滚动容器）
     const parent = this.host.parentElement;
     let viewportWidth = canvasRect.width;
-    let viewportHeight = canvasRect.height;
-    let viewportLeft = canvasRect.left;
-    let viewportTop = canvasRect.top;
     if (parent) {
       const parentRect = parent.getBoundingClientRect();
       viewportWidth = parentRect.width;
-      viewportHeight = parentRect.height;
-      viewportLeft = parentRect.left;
-      viewportTop = parentRect.top;
     }
     const node = this.nodes.find((item) => item.id === nodeId);
     if (!node) return;
@@ -341,9 +368,10 @@ export class DragCanvas {
     // 节点中心
     const centerX = node.x + size.width / 2;
     const centerY = node.y + size.height / 2;
-    // 居中到父容器中心
+    // 水平用父容器宽度，垂直用画布实际高度，并向下偏移以更符合视觉重心
+    const verticalOffset = 40; // 可根据实际UI调整
     this.panX = (viewportWidth / 2) - centerX * this.zoom;
-    this.panY = (viewportHeight / 2) - centerY * this.zoom;
+    this.panY = (canvasRect.height / 2 + verticalOffset) - centerY * this.zoom;
     this.applyViewport();
   }
 

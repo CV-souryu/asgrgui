@@ -1,0 +1,29 @@
+{
+  "id": "1771961736948",
+  "name": "92",
+  "flow": {
+    "nodes": [
+      {
+        "id": "start",
+        "label": "开始",
+        "blockId": "start",
+        "settings": {}
+      },
+      {
+        "id": "node_1771961721515_2e8e1dc5da1f8",
+        "label": "进入关卡",
+        "blockId": "enter-stage",
+        "settings": {
+          "stageName": "9-2",
+          "battlePoint": ""
+        }
+      }
+    ],
+    "edges": [
+      {
+        "from": "start",
+        "to": "node_1771961721515_2e8e1dc5da1f8"
+      }
+    ]
+  }
+}

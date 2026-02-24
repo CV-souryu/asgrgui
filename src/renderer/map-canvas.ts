@@ -65,6 +65,29 @@ export class MapCanvas {
     this.host.addEventListener("wheel", this.handleZoom, { passive: false });
   }
 
+  private centerOnNode(nodeId: string) {
+    // 获取画布实际可视区域
+    const canvasRect = this.host.getBoundingClientRect();
+    // 获取父容器（滚动容器）
+    const parent = this.host.parentElement;
+    let viewportWidth = canvasRect.width;
+    if (parent) {
+      const parentRect = parent.getBoundingClientRect();
+      viewportWidth = parentRect.width;
+    }
+    const node = this.nodes.find((item) => item.id === nodeId);
+    if (!node) return;
+    const size = this.getNodeSize(nodeId);
+    // 节点中心
+    const centerX = node.x + size.width / 2;
+    const centerY = node.y + size.height / 2;
+    // 水平用父容器宽度，垂直用画布实际高度，并向下偏移以更符合视觉重心
+    const verticalOffset = 40; // 可根据实际UI调整
+    this.panX = (viewportWidth / 2) - centerX * this.zoom;
+    this.panY = (canvasRect.height / 2 + verticalOffset) - centerY * this.zoom;
+    this.applyViewport();
+  }
+
   public setPersistCallback(callback: PersistCallback) {
     this.persistCallback = callback;
   }
@@ -89,7 +112,7 @@ export class MapCanvas {
       return;
     }
     try {
-      const url = `/maps/${fileName}`;
+      const url = `/resource/maps/${fileName}`;
       const response = await fetch(url);
       if (!response.ok) {
         this.mapData = null;
@@ -103,9 +126,27 @@ export class MapCanvas {
       this.mapData = await response.json();
       this.mapStage = fileName;
       this.buildMapNodes(savedSettings);
+      // 预先计算居中panX/panY
+      const startNode = this.nodes.find(n => n.blockId === "sortie" || n.blockId === "start");
+      if (startNode) {
+        const canvasRect = this.host.getBoundingClientRect();
+        const parent = this.host.parentElement;
+        let viewportWidth = canvasRect.width;
+        if (parent) {
+          const parentRect = parent.getBoundingClientRect();
+          viewportWidth = parentRect.width;
+        }
+        const size = this.getNodeSize(startNode.id);
+        const centerX = startNode.x + size.width / 2;
+        const centerY = startNode.y + size.height / 2;
+        const verticalOffset = 40;
+        this.panX = (viewportWidth / 2) - centerX * this.zoom;
+        this.panY = (canvasRect.height / 2 + verticalOffset) - centerY * this.zoom;
+      } else {
+        this.centerMap();
+      }
       this.updateBreadcrumb();
       this.render();
-      this.centerMap();
     } catch (e) {
       this.mapData = null;
       this.mapStage = null;
@@ -211,7 +252,7 @@ export class MapCanvas {
     };
 
     const mapNodes = this.nodes.filter((node) => node.mapKey);
-    
+
     // 如果没有地图节点，使用默认位置
     if (mapNodes.length === 0) {
       const fleetNode: DragNode = {
@@ -498,7 +539,7 @@ export class MapCanvas {
   ): { path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> } | null {
     const dx = targetPort.x - sourcePort.x;
     const dy = targetPort.y - sourcePort.y;
-    
+
     if (dx === 0 && dy === 0) return null;
 
     const slope = dx !== 0 ? dy / dx : (dy > 0 ? Infinity : -Infinity);
@@ -534,14 +575,14 @@ export class MapCanvas {
     targetId: string
   ): Array<{ path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> }> {
     const results: Array<{ path: string; slope: number; slopeDiff: number; segments: Array<{ x1: number; y1: number; x2: number; y2: number }> }> = [];
-    
+
     // 定义可能的折点位置
     const offsets = [40, 80, 120, 160, 200];
-    
+
     for (const offset of offsets) {
       // 根据出口方向确定第一个折点的方向
       let midX: number, midY: number;
-      
+
       if (sourcePort.dir === 'right') {
         midX = sourcePort.x + offset;
         midY = sourcePort.y;
@@ -592,7 +633,7 @@ export class MapCanvas {
 
       // 尝试另一种折线方式（先转向再直线连接）
       let midX2: number, midY2: number;
-      
+
       if (targetPort.dir === 'right') {
         midX2 = targetPort.x + offset;
         midY2 = targetPort.y;
@@ -655,9 +696,9 @@ export class MapCanvas {
       if (node.id === sourceId || node.id === targetId) continue;
 
       // 检查线段是否与节点矩形相交
-      if (this.lineIntersectsRect(x1, y1, x2, y2, 
-          node.x - padding, node.y - padding, 
-          node.x + node.width + padding, node.y + node.height + padding)) {
+      if (this.lineIntersectsRect(x1, y1, x2, y2,
+        node.x - padding, node.y - padding,
+        node.x + node.width + padding, node.y + node.height + padding)) {
         return true;
       }
     }
@@ -674,7 +715,7 @@ export class MapCanvas {
 
     // 首先检查端点是否在矩形内
     if ((x1 > rx1 && x1 < rx2 && y1 > ry1 && y1 < ry2) ||
-        (x2 > rx1 && x2 < rx2 && y2 > ry1 && y2 < ry2)) {
+      (x2 > rx1 && x2 < rx2 && y2 > ry1 && y2 < ry2)) {
       return true;
     }
 
@@ -936,18 +977,18 @@ export class MapCanvas {
     const enemyConditions = this.getEnemyConditions(node);
     const enemyAction = (node.settings?.enemyAction as string) ?? "撤退";
     const enemyDetourFailAction = (node.settings?.enemyDetourFailAction as string) ?? "退出游戏";
-    
+
     // 迂回条件相关设置（始终显示，但当启用敌方检测时简化显示）
     const detourThreshold = (node.settings?.detourThreshold as string) ?? "0";
     const detourConditions = this.getDetourConditions(node);
     const detourAction = (node.settings?.detourAction as string) ?? "迂回";
     const detourFailAction = (node.settings?.detourFailAction as string) ?? "退出游戏";
-    
+
     const formation = node.settings?.formation as string | undefined;
     const remoteSupport = node.settings?.remoteSupport === true;
     const nightBattle = node.settings?.nightBattle === true;
     const returnPortAfterBattle = node.settings?.returnPortAfterBattle === true;
-    
+
     // 阵型选项，默认为"未设置"
     const formationOptions = ["未设置", "单纵", "复纵", "轮形", "梯形", "单横"]
       .map((option) => `<option ${formation === option || (!formation && option === "未设置") ? "selected" : ""}>${option}</option>`)
@@ -1207,102 +1248,102 @@ export class MapCanvas {
     this.nodes.forEach((node) => {
       let size = { width: this.options.nodeWidth, height: this.options.nodeHeight, labelWidth: 64 };
       try {
-      const schema = this.getSettingsSchema(node.blockId);
-      if (!node.settings) {
-        node.settings = this.initNodeSettings(node.blockId, this.mapData?.[node.mapKey ?? ""]);
-      }
-      const settings = this.buildSettingsHtml(node);
-      const hasSettings = settings.length > 0;
-      size = this.calcNodeSize(schema, this.activeNodeId === node.id && hasSettings);
+        const schema = this.getSettingsSchema(node.blockId);
+        if (!node.settings) {
+          node.settings = this.initNodeSettings(node.blockId, this.mapData?.[node.mapKey ?? ""]);
+        }
+        const settings = this.buildSettingsHtml(node);
+        const hasSettings = settings.length > 0;
+        size = this.calcNodeSize(schema, this.activeNodeId === node.id && hasSettings);
 
-      const el = document.createElement("div");
-      el.className = "demo-node";
-      // 基础类型样式
-      if (node.blockId === "sortie") el.classList.add("is-sortie");
-      if (node.blockId === "fleet") el.classList.add("is-fleet");
-      if (node.blockId === "resupply") el.classList.add("is-resupply");
-      if (node.blockId === "start") el.classList.add("is-start");
-      
-      // 地图节点特殊类型样式
-      const mapPointData = this.mapData?.[node.mapKey ?? ""];
-      const mapType = mapPointData?.type;
-      const isDetour = node.settings?.detour === true;
-      const isNight = node.settings?.night === true;
-      
-      // 根据地图点类型添加样式
-      if (mapType === "Start") el.classList.add("is-map-start");
-      if (mapType === "Boss") el.classList.add("is-map-boss");
-      if (mapType === "Resource") el.classList.add("is-map-resource");
-      if (mapType === "Normal") el.classList.add("is-map-normal");
-      
-      // 迂回点和夜战点特殊样式
-      if (isDetour) el.classList.add("is-detour");
-      if (isNight) el.classList.add("is-night");
-      
-      if (this.activeNodeId === node.id) el.classList.add("is-selected");
-      el.dataset.nodeId = node.id;
+        const el = document.createElement("div");
+        el.className = "demo-node";
+        // 基础类型样式
+        if (node.blockId === "sortie") el.classList.add("is-sortie");
+        if (node.blockId === "fleet") el.classList.add("is-fleet");
+        if (node.blockId === "resupply") el.classList.add("is-resupply");
+        if (node.blockId === "start") el.classList.add("is-start");
 
-      const isSelected = this.activeNodeId === node.id;
-      const scale = isSelected && hasSettings ? 1.08 : 1;
-      el.style.transform = `translate(${node.x}px, ${node.y}px) scale(${scale})`;
-      el.style.zIndex = isSelected ? "3" : "1";
+        // 地图节点特殊类型样式
+        const mapPointData = this.mapData?.[node.mapKey ?? ""];
+        const mapType = mapPointData?.type;
+        const isDetour = node.settings?.detour === true;
+        const isNight = node.settings?.night === true;
 
-      const baseWidth = node.blockId === "sortie" ? 96 : node.blockId === "fleet" || node.blockId === "resupply" ? 110 : this.options.nodeWidth;
-      el.style.width = isSelected && hasSettings ? "auto" : `${baseWidth}px`;
-      el.style.height = isSelected && hasSettings ? "auto" : `${this.options.nodeHeight}px`;
-      el.style.minWidth = `${baseWidth}px`;
-      el.style.minHeight = `${this.options.nodeHeight}px`;
-      el.style.alignItems = isSelected && hasSettings ? "flex-start" : "center";
-      el.style.justifyContent = isSelected && hasSettings ? "flex-start" : "center";
-      el.style.setProperty("--node-label-width", `${size.labelWidth}px`);
+        // 根据地图点类型添加样式
+        if (mapType === "Start") el.classList.add("is-map-start");
+        if (mapType === "Boss") el.classList.add("is-map-boss");
+        if (mapType === "Resource") el.classList.add("is-map-resource");
+        if (mapType === "Normal") el.classList.add("is-map-normal");
 
-      // 地图节点不允许拖拽，位置锁定
-      el.draggable = false;
+        // 迂回点和夜战点特殊样式
+        if (isDetour) el.classList.add("is-detour");
+        if (isNight) el.classList.add("is-night");
 
-      // 构建类型标识（使用SVG图标）
-      let typeBadge = "";
-      if (mapType === "Boss") {
-        // BOSS - 皇冠图标
-        typeBadge = `<span class="type-badge is-boss" title="BOSS"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 6l2 2 2-2 2 2 2-2 2 2 2-2v6H2V6zm6-3a1 1 0 110 2 1 1 0 010-2z"/></svg></span>`;
-      } else if (mapType === "Resource") {
-        // 资源 - 补给箱图标
-        typeBadge = `<span class="type-badge is-resource" title="资源点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 4h12v9H2V4zm1 1v7h10V5H3zm2-2h6v1H5V3z"/><path d="M5 7h2v3H5V7zm4 0h2v3H9V7z"/></svg></span>`;
-      } else if (isDetour) {
-        // 迂回 - 弯曲箭头图标
-        typeBadge = `<span class="type-badge is-detour" title="迂回点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4h6a2 2 0 012 2v2h-2V6a1 1 0 00-1-1H6v2L3 5l3-2v1zm8 8H6a2 2 0 01-2-2V8h2v2a1 1 0 001 1h3V9l3 2-3 2v-1z"/></svg></span>`;
-      } else if (isNight) {
-        // 夜战 - 月亮图标
-        typeBadge = `<span class="type-badge is-night" title="夜战点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M10 2a6 6 0 100 12 5 5 0 010-12zm-1.5 0a6 6 0 00-3 11 7 7 0 113-11z"/></svg></span>`;
-      }
+        if (this.activeNodeId === node.id) el.classList.add("is-selected");
+        el.dataset.nodeId = node.id;
 
-      el.innerHTML = `
+        const isSelected = this.activeNodeId === node.id;
+        const scale = isSelected && hasSettings ? 1.08 : 1;
+        el.style.transform = `translate(${node.x}px, ${node.y}px) scale(${scale})`;
+        el.style.zIndex = isSelected ? "3" : "1";
+
+        const baseWidth = node.blockId === "sortie" ? 96 : node.blockId === "fleet" || node.blockId === "resupply" ? 110 : this.options.nodeWidth;
+        el.style.width = isSelected && hasSettings ? "auto" : `${baseWidth}px`;
+        el.style.height = isSelected && hasSettings ? "auto" : `${this.options.nodeHeight}px`;
+        el.style.minWidth = `${baseWidth}px`;
+        el.style.minHeight = `${this.options.nodeHeight}px`;
+        el.style.alignItems = isSelected && hasSettings ? "flex-start" : "center";
+        el.style.justifyContent = isSelected && hasSettings ? "flex-start" : "center";
+        el.style.setProperty("--node-label-width", `${size.labelWidth}px`);
+
+        // 地图节点不允许拖拽，位置锁定
+        el.draggable = false;
+
+        // 构建类型标识（使用SVG图标）
+        let typeBadge = "";
+        if (mapType === "Boss") {
+          // BOSS - 皇冠图标
+          typeBadge = `<span class="type-badge is-boss" title="BOSS"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 6l2 2 2-2 2 2 2-2 2 2 2-2v6H2V6zm6-3a1 1 0 110 2 1 1 0 010-2z"/></svg></span>`;
+        } else if (mapType === "Resource") {
+          // 资源 - 补给箱图标
+          typeBadge = `<span class="type-badge is-resource" title="资源点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 4h12v9H2V4zm1 1v7h10V5H3zm2-2h6v1H5V3z"/><path d="M5 7h2v3H5V7zm4 0h2v3H9V7z"/></svg></span>`;
+        } else if (isDetour) {
+          // 迂回 - 弯曲箭头图标
+          typeBadge = `<span class="type-badge is-detour" title="迂回点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 4h6a2 2 0 012 2v2h-2V6a1 1 0 00-1-1H6v2L3 5l3-2v1zm8 8H6a2 2 0 01-2-2V8h2v2a1 1 0 001 1h3V9l3 2-3 2v-1z"/></svg></span>`;
+        } else if (isNight) {
+          // 夜战 - 月亮图标
+          typeBadge = `<span class="type-badge is-night" title="夜战点"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M10 2a6 6 0 100 12 5 5 0 010-12zm-1.5 0a6 6 0 00-3 11 7 7 0 113-11z"/></svg></span>`;
+        }
+
+        el.innerHTML = `
         <span class="node-label">${node.label}${typeBadge}</span>
         <span class="node-sub">${this.getNodeSummary(node)}</span>
         ${isSelected && hasSettings ? `<div class="node-settings">${settings.join("")}</div>` : ""}
       `;
-      // 编队弹窗逻辑
-      if (node.blockId === "fleet" && isSelected) {
-        const settingsDiv = el.querySelector(".node-settings");
-        if (settingsDiv) {
-          settingsDiv.addEventListener("click", (event) => {
-            const target = event.target as HTMLElement;
-            if (target.classList.contains("fleet-ship-btn")) {
-              const idx = Number(target.dataset.shipIndex);
-              showFleetDialog(`舰船设置`, `设置${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的详细属性。`);
-              event.stopPropagation();
-            } else if (target.classList.contains("fleet-equip-btn")) {
-              const idx = Number(target.dataset.shipIndex);
-              showFleetDialog(`装备设置`, `配置第${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的装备。`);
-              event.stopPropagation();
-            }
-          });
+        // 编队弹窗逻辑
+        if (node.blockId === "fleet" && isSelected) {
+          const settingsDiv = el.querySelector(".node-settings");
+          if (settingsDiv) {
+            settingsDiv.addEventListener("click", (event) => {
+              const target = event.target as HTMLElement;
+              if (target.classList.contains("fleet-ship-btn")) {
+                const idx = Number(target.dataset.shipIndex);
+                showFleetDialog(`舰船设置`, `设置${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的详细属性。`);
+                event.stopPropagation();
+              } else if (target.classList.contains("fleet-equip-btn")) {
+                const idx = Number(target.dataset.shipIndex);
+                showEquipDialog(`装备设置`, `配置第${idx === 0 ? "旗舰" : `舰船${idx + 1}`}的装备。`);
+                event.stopPropagation();
+              }
+            });
+          }
         }
-      }
-      // 弹窗实现
-      function showFleetDialog(title: string, content: string) {
-        let dialog = document.querySelector(".fleet-dialog") as HTMLDivElement | null;
-        // 每个复选框单独一行，后续设置块默认隐藏
-        const filterContent = `
+        // 弹窗实现
+        function showFleetDialog(title: string, content: string) {
+          let dialog = document.querySelector(".fleet-dialog") as HTMLDivElement | null;
+          // 舰船设置弹窗内容恢复为原表单结构
+          const filterContent = `
           <form class="fleet-ship-form" style="display:flex;flex-direction:column;gap:4px;">
             <div style="margin-bottom:8px;"><label class="checkbox"><input type="checkbox" name="shipFilterEnable" /> 船型过滤</label></div>
             <div class="ship-filter-section" style="display:none;margin-bottom:8px;">
@@ -1358,38 +1399,46 @@ export class MapCanvas {
             <div class="lock-filter-section" style="display:none;margin-bottom:8px;"></div>
           </form>
         `;
-        if (!dialog) {
-          dialog = document.createElement("div");
-          dialog.className = "fleet-dialog";
-          dialog.style.position = "fixed";
-          dialog.style.left = "50%";
-          dialog.style.top = "50%";
-          dialog.style.transform = "translate(-50%, -50%)";
-          dialog.style.zIndex = "9999";
-          dialog.style.background = "#fff";
-          dialog.style.border = "1px solid var(--border, #888)";
-          dialog.style.boxShadow = "0 4px 24px rgba(0,0,0,0.18)";
-          dialog.style.padding = "28px 36px";
-          dialog.style.minWidth = "540px";
-          dialog.style.borderRadius = "14px";
-          dialog.style.maxWidth = "90vw";
-          dialog.innerHTML = `
+          if (!dialog) {
+            dialog = document.createElement("div");
+            dialog.className = "fleet-dialog";
+            dialog.style.position = "fixed";
+            dialog.style.left = "50%";
+            dialog.style.top = "50%";
+            dialog.style.transform = "translate(-50%, -50%)";
+            dialog.style.zIndex = "9999";
+            dialog.style.background = "#fff";
+            dialog.style.border = "1px solid var(--border, #888)";
+            dialog.style.boxShadow = "0 4px 24px rgba(0,0,0,0.18)";
+            dialog.style.padding = "28px 36px";
+            dialog.style.minWidth = "540px";
+            dialog.style.borderRadius = "14px";
+            dialog.style.maxWidth = "90vw";
+            dialog.innerHTML = `
             <div class="fleet-dialog-title" style="font-weight:bold;font-size:20px;margin-bottom:16px;letter-spacing:1px;">${title}</div>
             <div class="fleet-dialog-content" style="margin-bottom:24px;max-height:60vh;overflow:auto;">${filterContent}</div>
             <button class="fleet-dialog-close" style="padding:8px 28px;border-radius:8px;background:var(--accent,#3b82f6);color:#fff;border:none;font-size:15px;cursor:pointer;">关闭</button>
           `;
-          document.body.appendChild(dialog);
-          dialog.querySelector(".fleet-dialog-close")?.addEventListener("click", () => {
-            dialog?.remove();
-          });
-        } else {
-          dialog.querySelector(".fleet-dialog-title")!.textContent = title;
-          dialog.querySelector(".fleet-dialog-content")!.innerHTML = filterContent;
-          dialog.style.display = "block";
-        }
-        // 交互：勾选后显示对应设置
-        const form = dialog.querySelector(".fleet-ship-form");
-        if (form) {
+            document.body.appendChild(dialog);
+            dialog.querySelector(".fleet-dialog-close")?.addEventListener("click", () => {
+              dialog?.remove();
+            });
+          } else {
+            dialog.querySelector(".fleet-dialog-title")!.textContent = title;
+            dialog.querySelector(".fleet-dialog-content")!.innerHTML = filterContent;
+            dialog.style.display = "block";
+          }
+          // 交互：勾选后显示对应设置
+          const form = dialog.querySelector(".fleet-ship-form");
+          if (form) {
+            // 用于跟踪每个下拉框的展开状态（key 为 root 元素的唯一标识）
+            const dropdownOpenState = new Map<string, boolean>();
+            const outsideClickHandlers = new Map<string, (e: MouseEvent) => void>();
+            const dropdownScrollPositions = new Map<string, number>();
+            let tagSelectIdCounter = 0;
+            function getTagSelectId(): string {
+              return `tagselect-${++tagSelectIdCounter}`;
+            }
             // 通用tag-select组件，支持多行自适应、清除按钮、全选、复用
             function renderTagSelectBox(params: {
               root: HTMLElement;
@@ -1399,156 +1448,278 @@ export class MapCanvas {
               placeholder?: string;
               minWidth?: number;
               exclude?: string[]; // 互斥项
+              instanceId?: string; // 实例ID，用于跟踪展开状态
             }) {
               // 固定宽度，所有标签框统一
               const FIXED_WIDTH = 260;
-              const { root, options, selected, onChange, placeholder = "请选择", minWidth = FIXED_WIDTH, exclude = [] } = params;
+              const { root, options, selected, onChange, placeholder = "请选择", minWidth = FIXED_WIDTH, exclude = [], instanceId } = params;
+
+              // 获取或创建实例ID
+              const id = instanceId || (root as any)._tagSelectId || getTagSelectId();
+              (root as any)._tagSelectId = id;
+
+              // 在清空 root 之前，保存现有下拉框的滚动位置
+              const existingDropdown = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+              if (existingDropdown) {
+                dropdownScrollPositions.set(id, existingDropdown.scrollTop);
+              }
+
               root.innerHTML = '';
               root.style.position = 'relative';
               root.style.minWidth = minWidth + 'px';
-              // 行内容器，标签框+清除按钮同行
+
+              // 标签区容器（顶部显示已选项）
+              const tagContainer = document.createElement('div');
+              tagContainer.className = 'tagselect-tag-container';
+              tagContainer.style.display = 'flex';
+              tagContainer.style.flexWrap = 'wrap';
+              tagContainer.style.gap = '4px';
+              tagContainer.style.minHeight = '24px';
+              tagContainer.style.marginBottom = '4px';
+              tagContainer.style.padding = '4px';
+              tagContainer.style.background = '#f8fafc';
+              tagContainer.style.borderRadius = '4px';
+              tagContainer.style.border = '1px dashed #cbd5e1';
+
+              // 渲染已选标签
+              if (selected.length === 0) {
+                const ph = document.createElement('span');
+                ph.style.color = '#94a3b8';
+                ph.style.fontSize = '12px';
+                ph.textContent = placeholder;
+                tagContainer.appendChild(ph);
+              } else {
+                selected.forEach((type: string) => {
+                  const tag = document.createElement('span');
+                  tag.className = 'tagselect-tag';
+                  tag.style.background = '#3b82f6';
+                  tag.style.color = '#fff';
+                  tag.style.borderRadius = '4px';
+                  tag.style.padding = '2px 6px 2px 8px';
+                  tag.style.display = 'inline-flex';
+                  tag.style.alignItems = 'center';
+                  tag.style.fontSize = '12px';
+                  tag.style.gap = '4px';
+                  tag.textContent = type;
+                  const close = document.createElement('span');
+                  close.className = 'tagselect-close';
+                  close.textContent = '×';
+                  close.style.cursor = 'pointer';
+                  close.style.fontWeight = 'bold';
+                  close.style.fontSize = '14px';
+                  close.style.lineHeight = '1';
+                  close.onmouseenter = () => { close.style.color = '#fecaca'; };
+                  close.onmouseleave = () => { close.style.color = '#fff'; };
+                  close.onclick = (ev: MouseEvent) => {
+                    ev.stopPropagation();
+                    // 标记下拉为展开状态
+                    dropdownOpenState.set(id, true);
+                    // 保存当前下拉框的滚动位置（通过 DOM 查询获取）
+                    const existingDrop = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+                    if (existingDrop) {
+                      dropdownScrollPositions.set(id, existingDrop.scrollTop);
+                    }
+                    onChange(selected.filter((t: string) => t !== type));
+                  };
+                  tag.appendChild(close);
+                  tagContainer.appendChild(tag);
+                });
+              }
+              root.appendChild(tagContainer);
+
+              // 行内容器，下拉触发区+清除按钮同行
               const row = document.createElement('div');
               row.style.display = 'flex';
               row.style.alignItems = 'center';
-              // 标签输入区
+              row.style.gap = '8px';
+
+              // 下拉触发区
               const input = document.createElement('div');
               input.className = 'tagselect-input';
               input.tabIndex = 0;
               input.style.display = 'flex';
-              input.style.flexWrap = 'wrap';
               input.style.alignItems = 'center';
-              input.style.gap = '4px';
+              input.style.justifyContent = 'space-between';
               input.style.minHeight = '28px';
               input.style.border = '1px solid #bbb';
               input.style.borderRadius = '4px';
               input.style.background = '#fff';
               input.style.cursor = 'pointer';
-              input.style.padding = '2px 6px 2px 6px';
+              input.style.padding = '4px 8px';
               input.style.width = FIXED_WIDTH + 'px';
-              // 下拉区
-              let dropdown = root.querySelector('.tagselect-dropdown') as HTMLDivElement;
-              if (!dropdown) {
-                dropdown = document.createElement('div');
-                dropdown.className = 'tagselect-dropdown';
-                root.appendChild(dropdown);
-              }
-              // 下拉区获得焦点时不收起（必须在dropdown赋值后绑定）
-              dropdown.onmousedown = e => {
-                e.preventDefault();
-              };
-              input.onclick = e => showDropdown();
-              // 只在点击下拉区外时收起
-              input.onblur = e => {
-                setTimeout(() => {
-                  const active = document.activeElement as HTMLElement;
-                  if (!dropdown.contains(active)) {
-                    hideDropdown();
-                  }
-                }, 200);
-              };
-              // 标签区
-              if (selected.length === 0) {
-                const ph = document.createElement('span');
-                ph.style.color = '#aaa';
-                ph.textContent = placeholder;
-                input.appendChild(ph);
-              }
-              selected.forEach((type: string) => {
-                const tag = document.createElement('span');
-                tag.className = 'tagselect-tag';
-                tag.style.background = '#e0e7ef';
-                tag.style.color = '#222';
-                tag.style.borderRadius = '4px';
-                tag.style.padding = '2px 8px 2px 6px';
-                tag.style.display = 'flex';
-                tag.style.alignItems = 'center';
-                tag.style.fontSize = '13px';
-                tag.style.marginBottom = '2px';
-                tag.textContent = type;
-                const close = document.createElement('span');
-                close.className = 'tagselect-close';
-                close.textContent = '×';
-                close.style.marginLeft = '4px';
-                close.style.cursor = 'pointer';
-                close.style.color = '#888';
-                close.style.fontWeight = 'bold';
-                close.onmouseenter = () => { close.style.color = '#f00'; };
-                close.onmouseleave = () => { close.style.color = '#888'; };
-                close.onclick = (ev: MouseEvent) => {
-                  ev.stopPropagation();
-                  onChange(selected.filter((t: string) => t !== type));
-                  // 不收起下拉
-                };
-                tag.appendChild(close);
-                input.appendChild(tag);
-              });
-              row.appendChild(input);
+              input.innerHTML = `<span style="color:#64748b;font-size:12px;">点击选择...</span><span style="color:#64748b;">▼</span>`;
+
               // 清除按钮
               const clearBtn = document.createElement('button');
               clearBtn.type = 'button';
               clearBtn.textContent = '清除';
-              clearBtn.style.marginLeft = '8px';
-              clearBtn.style.fontSize = '13px';
-              clearBtn.style.border = 'none';
-              clearBtn.style.background = '#f3f4f6';
+              clearBtn.style.fontSize = '12px';
+              clearBtn.style.border = '1px solid #e2e8f0';
+              clearBtn.style.background = '#fff';
               clearBtn.style.borderRadius = '4px';
               clearBtn.style.cursor = 'pointer';
-              clearBtn.style.padding = '2px 10px';
-              clearBtn.onclick = e => { onChange([]); /* 不收起下拉 */ };
+              clearBtn.style.padding = '4px 10px';
+              clearBtn.style.color = '#64748b';
+              clearBtn.onmouseenter = () => { clearBtn.style.background = '#f1f5f9'; };
+              clearBtn.onmouseleave = () => { clearBtn.style.background = '#fff'; };
+              clearBtn.onclick = (e: MouseEvent) => {
+                e.stopPropagation();
+                // 标记下拉为展开状态
+                dropdownOpenState.set(id, true);
+                // 保存当前下拉框的滚动位置（通过 DOM 查询获取）
+                const existingDrop = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+                if (existingDrop) {
+                  dropdownScrollPositions.set(id, existingDrop.scrollTop);
+                }
+                onChange([]);
+              };
+              row.appendChild(input);
               row.appendChild(clearBtn);
               root.appendChild(row);
-              dropdown.innerHTML = '';
+
+              // 下拉区
+              const dropdown = document.createElement('div');
+              dropdown.className = 'tagselect-dropdown';
               dropdown.style.position = 'absolute';
               dropdown.style.background = '#fff';
               dropdown.style.border = '1px solid #bbb';
               dropdown.style.borderRadius = '4px';
-              dropdown.style.boxShadow = '0 2px 8px rgba(0,0,0,0.08)';
+              dropdown.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
               dropdown.style.marginTop = '2px';
               dropdown.style.zIndex = '10000';
               dropdown.style.minWidth = minWidth + 'px';
-              dropdown.style.maxHeight = '180px';
+              dropdown.style.maxHeight = '200px';
               dropdown.style.overflowY = 'auto';
-              // “全部”逻辑
-              const isAllSelected = selected.length === options.length - 1;
+
+              // 检查之前是否处于展开状态
+              const wasOpen = dropdownOpenState.get(id) || false;
+              dropdown.style.display = wasOpen ? 'block' : 'none';
+              if (wasOpen) {
+                input.querySelector('span:last-child')!.textContent = '▲';
+              }
+
+              // 全选选项
+              const isAllSelected = selected.length === options.filter((t: string) => t !== '全部' && !exclude.includes(t)).length;
               const allOpt = document.createElement('div');
               allOpt.className = 'tagselect-option';
-              allOpt.textContent = '全部';
-              allOpt.style.padding = '4px 12px';
+              allOpt.style.display = 'flex';
+              allOpt.style.alignItems = 'center';
+              allOpt.style.justifyContent = 'space-between';
+              allOpt.style.padding = '6px 12px';
               allOpt.style.cursor = 'pointer';
-              if (isAllSelected) allOpt.style.background = '#e0e7ef';
+              allOpt.style.borderBottom = '1px solid #e2e8f0';
+              allOpt.innerHTML = `<span style="font-weight:600;">全部</span>${isAllSelected ? '<span style="color:#3b82f6;font-weight:bold;">✓</span>' : ''}`;
+              if (isAllSelected) allOpt.style.background = '#dbeafe';
+              allOpt.onmouseenter = () => { if (!isAllSelected) allOpt.style.background = '#f1f5f9'; };
+              allOpt.onmouseleave = () => { allOpt.style.background = isAllSelected ? '#dbeafe' : ''; };
               allOpt.onclick = () => {
+                // 标记下拉为展开状态
+                dropdownOpenState.set(id, true);
+                // 保存当前滚动位置
+                dropdownScrollPositions.set(id, dropdown.scrollTop);
                 if (isAllSelected) {
                   onChange([]);
                 } else {
-                  onChange(options.filter((t: string) => t !== '全部'));
+                  onChange(options.filter((t: string) => t !== '全部' && !exclude.includes(t)));
                 }
-                hideDropdown();
               };
               dropdown.appendChild(allOpt);
+
               // 其他选项
               options.forEach((type: string) => {
                 if (type === '全部') return;
                 if (exclude.includes(type)) return; // 互斥：对方已选项不显示
-                if (selected.includes(type)) return; // 已选项不显示
+
+                const isSelected = selected.includes(type);
                 const opt = document.createElement('div');
                 opt.className = 'tagselect-option';
-                opt.textContent = type;
-                opt.style.padding = '4px 12px';
+                opt.style.display = 'flex';
+                opt.style.alignItems = 'center';
+                opt.style.justifyContent = 'space-between';
+                opt.style.padding = '6px 12px';
                 opt.style.cursor = 'pointer';
-                opt.style.transition = 'background 0.18s';
-                opt.onmouseenter = () => { opt.style.background = '#dbeafe'; };
-                opt.onmouseleave = () => { opt.style.background = ''; };
-                opt.onclick = (e) => {
-                  onChange([...selected, type]);
-                  // 不再hideDropdown，保持下拉展开
+                opt.style.transition = 'background 0.15s';
+                opt.innerHTML = `<span>${type}</span>${isSelected ? '<span style="color:#3b82f6;font-weight:bold;">✓</span>' : ''}`;
+                if (isSelected) opt.style.background = '#dbeafe';
+                opt.onmouseenter = () => { if (!isSelected) opt.style.background = '#f8fafc'; };
+                opt.onmouseleave = () => { opt.style.background = isSelected ? '#dbeafe' : ''; };
+                opt.onclick = (e: MouseEvent) => {
+                  e.stopPropagation();
+                  // 标记下拉为展开状态，以便重新渲染后保持展开
+                  dropdownOpenState.set(id, true);
+                  // 保存当前滚动位置
+                  dropdownScrollPositions.set(id, dropdown.scrollTop);
+                  if (isSelected) {
+                    onChange(selected.filter((t: string) => t !== type));
+                  } else {
+                    onChange([...selected, type]);
+                  }
                 };
                 dropdown.appendChild(opt);
               });
-              dropdown.style.display = 'none';
-              function showDropdown() { dropdown.style.display = 'block'; }
-              function hideDropdown() { dropdown.style.display = 'none'; }
-              input.onclick = e => showDropdown();
-              input.onblur = e => setTimeout(hideDropdown, 200);
+
+              root.appendChild(dropdown);
+
+              // 恢复之前保存的滚动位置
+              const savedScrollTop = dropdownScrollPositions.get(id);
+              if (savedScrollTop !== undefined && wasOpen) {
+                dropdown.scrollTop = savedScrollTop;
+              }
+
+              // 控制下拉显示/隐藏
+              function showDropdown() {
+                dropdownOpenState.set(id, true);
+                dropdown.style.display = 'block';
+                input.querySelector('span:last-child')!.textContent = '▲';
+              }
+              function hideDropdown() {
+                dropdownOpenState.set(id, false);
+                dropdown.style.display = 'none';
+                input.querySelector('span:last-child')!.textContent = '▼';
+              }
+              function toggleDropdown() {
+                if (dropdownOpenState.get(id)) {
+                  hideDropdown();
+                } else {
+                  showDropdown();
+                }
+              }
+
+              // 点击下拉触发区切换下拉
+              input.onclick = (e: MouseEvent) => {
+                e.stopPropagation();
+                toggleDropdown();
+              };
+
+              // 点击下拉区内部不收起
+              dropdown.onmousedown = (e: MouseEvent) => {
+                e.preventDefault();
+              };
+
+              // 点击外部区域收起下拉（使用 Map 跟踪监听器以避免重复添加）
+              const handleOutsideClick = (e: MouseEvent) => {
+                if (!root.contains(e.target as Node)) {
+                  hideDropdown();
+                }
+              };
+              // 移除旧的监听器（如果存在）
+              const oldHandler = outsideClickHandlers.get(id);
+              if (oldHandler) {
+                document.removeEventListener('click', oldHandler);
+              }
+              // 保存新的监听器引用
+              outsideClickHandlers.set(id, handleOutsideClick);
+              document.addEventListener('click', handleOutsideClick);
+
+              // 键盘支持
+              input.onkeydown = (e: KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  toggleDropdown();
+                } else if (e.key === 'Escape') {
+                  hideDropdown();
+                }
+              };
             }
 
             // 用于所有多选下拉的通用调用
@@ -1558,20 +1729,24 @@ export class MapCanvas {
               const typeAllowRoot = form.querySelector('.type-allow-tagselect') as HTMLElement | null;
               const typeDenySel = form.querySelector('.type-deny-select') as HTMLSelectElement | null;
               if (typeAllowRoot && typeDenySel && typeDenySel.parentElement) {
-                const typeOptions = ["全部","航母","轻母","装母","战列","航战","战巡","重巡","航巡","雷巡","轻巡","重炮","驱逐","导潜","潜艇","炮潜","补给","导驱","防驱","导巡","防巡","大巡","导战","其他"];
+                const typeOptions = ["全部", "航母", "轻母", "装母", "战列", "航战", "战巡", "重巡", "航巡", "雷巡", "轻巡", "重炮", "驱逐", "导潜", "潜艇", "炮潜", "补给", "导驱", "防驱", "导巡", "防巡", "大巡", "导战", "其他"];
                 let allow: string[] = [];
                 let deny: string[] = [];
                 // 禁止类型用tag-select替换select
                 const typeDenyRoot = document.createElement('div');
                 typeDenySel.parentElement.replaceChild(typeDenyRoot, typeDenySel);
+                // 为每个实例生成唯一ID
+                const typeAllowId = 'type-allow-' + Date.now();
+                const typeDenyId = 'type-deny-' + Date.now();
                 function rerenderType() {
                   renderTagSelectBox({
-                    root: typeAllowRoot,
+                    root: typeAllowRoot as HTMLElement,
                     options: typeOptions,
                     selected: allow,
                     exclude: deny,
                     onChange: (arr: string[]) => { allow = arr; rerenderType(); },
-                    placeholder: "请选择类型"
+                    placeholder: "请选择类型",
+                    instanceId: typeAllowId
                   });
                   renderTagSelectBox({
                     root: typeDenyRoot,
@@ -1579,7 +1754,8 @@ export class MapCanvas {
                     selected: deny,
                     exclude: allow,
                     onChange: (arr: string[]) => { deny = arr; rerenderType(); },
-                    placeholder: "请选择禁止类型"
+                    placeholder: "请选择禁止类型",
+                    instanceId: typeDenyId
                   });
                 }
                 rerenderType();
@@ -1588,7 +1764,7 @@ export class MapCanvas {
               const nationAllowRoot = form.querySelector('.nation-allow-select') as HTMLSelectElement | null;
               const nationDenySel = form.querySelector('.nation-deny-select') as HTMLSelectElement | null;
               if (nationAllowRoot && nationAllowRoot.parentElement && nationDenySel && nationDenySel.parentElement) {
-                const nationOptions = ["所有","C国","E国","F国","G国","I国","J国","S国","U国","其他"];
+                const nationOptions = ["所有", "C国", "E国", "F国", "G国", "I国", "J国", "S国", "U国", "其他"];
                 let allow: string[] = [];
                 let deny: string[] = [];
                 // 禁止国家用tag-select替换select
@@ -1596,6 +1772,9 @@ export class MapCanvas {
                 const nationDenyDiv = document.createElement('div');
                 nationAllowRoot.parentElement.replaceChild(nationAllowDiv, nationAllowRoot);
                 nationDenySel.parentElement.replaceChild(nationDenyDiv, nationDenySel);
+                // 为每个实例生成唯一ID
+                const nationAllowId = 'nation-allow-' + Date.now();
+                const nationDenyId = 'nation-deny-' + Date.now();
                 function rerenderNation() {
                   renderTagSelectBox({
                     root: nationAllowDiv,
@@ -1603,7 +1782,8 @@ export class MapCanvas {
                     selected: allow,
                     exclude: deny,
                     onChange: (arr: string[]) => { allow = arr; rerenderNation(); },
-                    placeholder: "请选择国家"
+                    placeholder: "请选择国家",
+                    instanceId: nationAllowId
                   });
                   renderTagSelectBox({
                     root: nationDenyDiv,
@@ -1611,7 +1791,8 @@ export class MapCanvas {
                     selected: deny,
                     exclude: allow,
                     onChange: (arr: string[]) => { deny = arr; rerenderNation(); },
-                    placeholder: "请选择禁止国家"
+                    placeholder: "请选择禁止国家",
+                    instanceId: nationDenyId
                   });
                 }
                 rerenderNation();
@@ -1627,6 +1808,9 @@ export class MapCanvas {
                 const shipDenyDiv = shipDenySel.parentElement as HTMLElement;
                 shipAllowRoot.style.display = 'none';
                 shipDenySel.style.display = 'none';
+                // 为每个实例生成唯一ID
+                const shipAllowId = 'ship-allow-' + Date.now();
+                const shipDenyId = 'ship-deny-' + Date.now();
                 function rerenderShip() {
                   renderTagSelectBox({
                     root: shipAllowDiv,
@@ -1634,7 +1818,8 @@ export class MapCanvas {
                     selected: allow,
                     exclude: deny,
                     onChange: (arr: string[]) => { allow = arr; rerenderShip(); },
-                    placeholder: "请选择舰船"
+                    placeholder: "请选择舰船",
+                    instanceId: shipAllowId
                   });
                   renderTagSelectBox({
                     root: shipDenyDiv,
@@ -1642,204 +1827,448 @@ export class MapCanvas {
                     selected: deny,
                     exclude: allow,
                     onChange: (arr: string[]) => { deny = arr; rerenderShip(); },
-                    placeholder: "请选择禁止舰船"
+                    placeholder: "请选择禁止舰船",
+                    instanceId: shipDenyId
                   });
                 }
                 rerenderShip();
               }
             }
             setupAllTagSelects();
-          const pairs = [
-            ["shipFilterEnable", ".ship-filter-section"],
-            ["typeFilterEnable", ".type-filter-section"],
-            ["nationFilterEnable", ".nation-filter-section"],
-            ["levelFilterEnable", ".level-filter-section"],
-            ["hpFilterEnable", ".hp-filter-section"],
-            ["lockFilterEnable", ".lock-filter-section"],
-          ];
-          for (const [name, section] of pairs) {
-            const checkbox = form.querySelector(`input[name='${name}']`) as HTMLInputElement;
-            const sec = form.querySelector(section) as HTMLElement;
-            if (checkbox && sec) {
-              checkbox.addEventListener("change", () => {
-                sec.style.display = checkbox.checked ? "block" : "none";
-              });
+            const pairs = [
+              ["shipFilterEnable", ".ship-filter-section"],
+              ["typeFilterEnable", ".type-filter-section"],
+              ["nationFilterEnable", ".nation-filter-section"],
+              ["levelFilterEnable", ".level-filter-section"],
+              ["hpFilterEnable", ".hp-filter-section"],
+              ["lockFilterEnable", ".lock-filter-section"],
+            ];
+            for (const [name, section] of pairs) {
+              const checkbox = form.querySelector(`input[name='${name}']`) as HTMLInputElement;
+              const sec = form.querySelector(section) as HTMLElement;
+              if (checkbox && sec) {
+                checkbox.addEventListener("change", () => {
+                  sec.style.display = checkbox.checked ? "block" : "none";
+                });
+              }
             }
           }
-            // 类型过滤允许多选美化
-            const typeAllowSel = form.querySelector('.type-allow-select') as HTMLSelectElement;
-            if (typeAllowSel) enhanceMultiSelect(typeAllowSel);
-          // 允许/禁止下拉互斥逻辑
-          function setupMutualSelect(allowSel: HTMLSelectElement, denySel: HTMLSelectElement) {
-            allowSel.addEventListener("change", () => {
-              const allow = Array.from(allowSel.selectedOptions).map(o => o.value);
-              Array.from(denySel.options).forEach(opt => {
-                if (allow.includes(opt.value)) opt.selected = false;
-              });
+        }
+        // 新增装备设置弹窗函数
+        function showEquipDialog(title: string, content: string) {
+          let dialog = document.querySelector(".fleet-dialog") as HTMLDivElement | null;
+          const equipOptions = ["1", "2", "3"];
+          const filterContent = `
+                  <form class="fleet-equip-form" style="display:flex;flex-direction:column;gap:16px;">
+                    ${[0, 1, 2, 3].map(i => `
+                      <div style="display:flex;align-items:center;gap:12px;">
+                        <label style="width:80px;font-weight:500;">装备${i + 1}：</label>
+                        <div class="equip-tagselect equip-tagselect-${i}" style="flex:1;"></div>
+                      </div>
+                    `).join("")}
+                  </form>
+                `;
+          if (!dialog) {
+            dialog = document.createElement("div");
+            dialog.className = "fleet-dialog";
+            dialog.style.position = "fixed";
+            dialog.style.left = "50%";
+            dialog.style.top = "50%";
+            dialog.style.transform = "translate(-50%, -50%)";
+            dialog.style.zIndex = "9999";
+            dialog.style.background = "#fff";
+            dialog.style.border = "1px solid var(--border, #888)";
+            dialog.style.boxShadow = "0 4px 24px rgba(0,0,0,0.18)";
+            dialog.style.padding = "28px 36px";
+            dialog.style.minWidth = "540px";
+            dialog.style.borderRadius = "14px";
+            dialog.style.maxWidth = "90vw";
+            dialog.innerHTML = `
+                    <div class="fleet-dialog-title" style="font-weight:bold;font-size:20px;margin-bottom:16px;letter-spacing:1px;">${title}</div>
+                    <div class="fleet-dialog-content" style="margin-bottom:24px;max-height:60vh;overflow:auto;">${filterContent}</div>
+                    <button class="fleet-dialog-close" style="padding:8px 28px;border-radius:8px;background:var(--accent,#3b82f6);color:#fff;border:none;font-size:15px;cursor:pointer;">关闭</button>
+                  `;
+            document.body.appendChild(dialog);
+            dialog.querySelector(".fleet-dialog-close")?.addEventListener("click", () => {
+              dialog?.remove();
             });
-            denySel.addEventListener("change", () => {
-              const deny = Array.from(denySel.selectedOptions).map(o => o.value);
-              Array.from(allowSel.options).forEach(opt => {
-                if (deny.includes(opt.value)) opt.selected = false;
-              });
-            });
+          } else {
+            dialog.querySelector(".fleet-dialog-title")!.textContent = title;
+            dialog.querySelector(".fleet-dialog-content")!.innerHTML = filterContent;
+            dialog.style.display = "block";
           }
+          // 注入装备tag-select组件
+          const form = dialog.querySelector(".fleet-equip-form");
+          if (form) {
+            const dropdownOpenState = new Map<string, boolean>();
+            const outsideClickHandlers = new Map<string, (e: MouseEvent) => void>();
+            const dropdownScrollPositions = new Map<string, number>();
+            let tagSelectIdCounter = 0;
+            function getTagSelectId(): string {
+              return `tagselect-${++tagSelectIdCounter}`;
+            }
+            for (let i = 0; i < 4; ++i) {
+              const root = form.querySelector(`.equip-tagselect-${i}`) as HTMLElement;
+              let selected: string[] = [];
+              // 通用tag-select组件，支持多行自适应、清除按钮、全选、复用
+              function renderTagSelectBox(params: {
+                root: HTMLElement;
+                options: string[];
+                selected: string[];
+                onChange: (arr: string[]) => void;
+                placeholder?: string;
+                minWidth?: number;
+                instanceId?: string; // 实例ID，用于跟踪展开状态
+              }) {
+                // 固定宽度，所有标签框统一
+                const FIXED_WIDTH = 260;
+                const { root, options, selected, onChange, placeholder = "请选择", minWidth = FIXED_WIDTH, instanceId } = params;
 
-            // 多选下拉美化为标签+移除+全选/清除
-            function enhanceMultiSelect(select: HTMLSelectElement) {
-                // 包裹原select
-                const wrapper = document.createElement("div");
-                wrapper.className = "multi-select-wrapper";
-                select.parentNode?.insertBefore(wrapper, select);
-                wrapper.appendChild(select);
-                select.style.display = "none";
+                // 获取或创建实例ID
+                const id = instanceId || (root as any)._tagSelectId || getTagSelectId();
+                (root as any)._tagSelectId = id;
 
-                // 标签区
-                const tagArea = document.createElement("div");
-                tagArea.className = "multi-tag-area";
-                wrapper.insertBefore(tagArea, select);
-
-                // 按钮区
-                const btnArea = document.createElement("div");
-                btnArea.className = "multi-btn-area";
-                wrapper.appendChild(btnArea);
-
-                // 全选/清除按钮
-                const selectAllBtn = document.createElement("button");
-                selectAllBtn.type = "button";
-                selectAllBtn.className = "multi-btn";
-                selectAllBtn.textContent = "全选";
-                btnArea.appendChild(selectAllBtn);
-                const clearBtn = document.createElement("button");
-                clearBtn.type = "button";
-                clearBtn.className = "multi-btn";
-                clearBtn.textContent = "清除";
-                btnArea.appendChild(clearBtn);
-
-                // 初始无选中项时自动选中第一个选项
-                if (Array.from(select.selectedOptions).length === 0 && select.options.length > 0) {
-                  select.options[0].selected = true;
+                // 在清空 root 之前，保存现有下拉框的滚动位置
+                const existingDropdown = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+                if (existingDropdown) {
+                  dropdownScrollPositions.set(id, existingDropdown.scrollTop);
                 }
 
-                // 渲染标签
-                function renderTags() {
-                  tagArea.innerHTML = "";
-                  Array.from(select.selectedOptions).forEach(opt => {
-                    const tag = document.createElement("span");
-                    tag.className = "multi-tag";
-                    tag.textContent = opt.text;
-                    const remove = document.createElement("span");
-                    remove.className = "multi-tag-remove";
-                    remove.textContent = "×";
-                    remove.addEventListener("click", e => {
-                      opt.selected = false;
-                      select.dispatchEvent(new Event("change", { bubbles: true }));
-                      renderTags();
-                    });
-                    tag.appendChild(remove);
-                    tagArea.appendChild(tag);
+                root.innerHTML = '';
+                root.style.position = 'relative';
+                root.style.minWidth = minWidth + 'px';
+
+                // 标签区容器（顶部显示已选项）
+                const tagContainer = document.createElement('div');
+                tagContainer.className = 'tagselect-tag-container';
+                tagContainer.style.display = 'flex';
+                tagContainer.style.flexWrap = 'wrap';
+                tagContainer.style.gap = '4px';
+                tagContainer.style.minHeight = '24px';
+                tagContainer.style.marginBottom = '4px';
+                tagContainer.style.padding = '4px';
+                tagContainer.style.background = '#f8fafc';
+                tagContainer.style.borderRadius = '4px';
+                tagContainer.style.border = '1px dashed #cbd5e1';
+
+                // 渲染已选标签
+                if (selected.length === 0) {
+                  const ph = document.createElement('span');
+                  ph.style.color = '#94a3b8';
+                  ph.style.fontSize = '12px';
+                  ph.textContent = placeholder;
+                  tagContainer.appendChild(ph);
+                } else {
+                  selected.forEach((type: string) => {
+                    const tag = document.createElement('span');
+                    tag.className = 'tagselect-tag';
+                    tag.style.background = '#3b82f6';
+                    tag.style.color = '#fff';
+                    tag.style.borderRadius = '4px';
+                    tag.style.padding = '2px 6px 2px 8px';
+                    tag.style.display = 'inline-flex';
+                    tag.style.alignItems = 'center';
+                    tag.style.fontSize = '12px';
+                    tag.style.gap = '4px';
+                    tag.textContent = type;
+                    const close = document.createElement('span');
+                    close.className = 'tagselect-close';
+                    close.textContent = '×';
+                    close.style.cursor = 'pointer';
+                    close.style.fontWeight = 'bold';
+                    close.style.fontSize = '14px';
+                    close.style.lineHeight = '1';
+                    close.onmouseenter = () => { close.style.color = '#fecaca'; };
+                    close.onmouseleave = () => { close.style.color = '#fff'; };
+                    close.onclick = (ev: MouseEvent) => {
+                      ev.stopPropagation();
+                      // 标记下拉为展开状态
+                      dropdownOpenState.set(id, true);
+                      // 保存当前下拉框的滚动位置（通过 DOM 查询获取）
+                      const existingDrop = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+                      if (existingDrop) {
+                        dropdownScrollPositions.set(id, existingDrop.scrollTop);
+                      }
+                      onChange(selected.filter((t: string) => t !== type));
+                    };
+                    tag.appendChild(close);
+                    tagContainer.appendChild(tag);
                   });
                 }
-                renderTags();
+                root.appendChild(tagContainer);
 
-                // 监听select变化
-                select.addEventListener("change", renderTags);
+                // 行内容器，下拉触发区+清除按钮同行
+                const row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.alignItems = 'center';
+                row.style.gap = '8px';
 
-                // 不再弹出原生select，所有交互仅通过标签和按钮
+                // 下拉触发区
+                const input = document.createElement('div');
+                input.className = 'tagselect-input';
+                input.tabIndex = 0;
+                input.style.display = 'flex';
+                input.style.alignItems = 'center';
+                input.style.justifyContent = 'space-between';
+                input.style.minHeight = '28px';
+                input.style.border = '1px solid #bbb';
+                input.style.borderRadius = '4px';
+                input.style.background = '#fff';
+                input.style.cursor = 'pointer';
+                input.style.padding = '4px 8px';
+                input.style.width = FIXED_WIDTH + 'px';
+                input.innerHTML = `<span style="color:#64748b;font-size:12px;">点击选择...</span><span style="color:#64748b;">▼</span>`;
 
-                // 全选
-                selectAllBtn.addEventListener("click", () => {
-                  Array.from(select.options).forEach(opt => { opt.selected = true; });
-                  select.dispatchEvent(new Event("change", { bubbles: true }));
-                  renderTags();
+                // 清除按钮
+                const clearBtn = document.createElement('button');
+                clearBtn.type = 'button';
+                clearBtn.textContent = '清除';
+                clearBtn.style.fontSize = '12px';
+                clearBtn.style.border = '1px solid #e2e8f0';
+                clearBtn.style.background = '#fff';
+                clearBtn.style.borderRadius = '4px';
+                clearBtn.style.cursor = 'pointer';
+                clearBtn.style.padding = '4px 10px';
+                clearBtn.style.color = '#64748b';
+                clearBtn.onmouseenter = () => { clearBtn.style.background = '#f1f5f9'; };
+                clearBtn.onmouseleave = () => { clearBtn.style.background = '#fff'; };
+                clearBtn.onclick = (e: MouseEvent) => {
+                  e.stopPropagation();
+                  // 标记下拉为展开状态
+                  dropdownOpenState.set(id, true);
+                  // 保存当前下拉框的滚动位置（通过 DOM 查询获取）
+                  const existingDrop = root.querySelector('.tagselect-dropdown') as HTMLElement | null;
+                  if (existingDrop) {
+                    dropdownScrollPositions.set(id, existingDrop.scrollTop);
+                  }
+                  onChange([]);
+                };
+                row.appendChild(input);
+                row.appendChild(clearBtn);
+                root.appendChild(row);
+
+                // 下拉区
+                const dropdown = document.createElement('div');
+                dropdown.className = 'tagselect-dropdown';
+                dropdown.style.position = 'absolute';
+                dropdown.style.background = '#fff';
+                dropdown.style.border = '1px solid #bbb';
+                dropdown.style.borderRadius = '4px';
+                dropdown.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
+                dropdown.style.marginTop = '2px';
+                dropdown.style.zIndex = '10000';
+                dropdown.style.minWidth = minWidth + 'px';
+                dropdown.style.maxHeight = '200px';
+                dropdown.style.overflowY = 'auto';
+
+                // 检查之前是否处于展开状态
+                const wasOpen = dropdownOpenState.get(id) || false;
+                dropdown.style.display = wasOpen ? 'block' : 'none';
+                if (wasOpen) {
+                  input.querySelector('span:last-child')!.textContent = '▲';
+                }
+
+                // 全选选项
+                const isAllSelected = selected.length === options.filter((t: string) => t !== '全部').length;
+                const allOpt = document.createElement('div');
+                allOpt.className = 'tagselect-option';
+                allOpt.style.display = 'flex';
+                allOpt.style.alignItems = 'center';
+                allOpt.style.justifyContent = 'space-between';
+                allOpt.style.padding = '6px 12px';
+                allOpt.style.cursor = 'pointer';
+                allOpt.style.borderBottom = '1px solid #e2e8f0';
+                allOpt.innerHTML = `<span style="font-weight:600;">全部</span>${isAllSelected ? '<span style="color:#3b82f6;font-weight:bold;">✓</span>' : ''}`;
+                if (isAllSelected) allOpt.style.background = '#dbeafe';
+                allOpt.onmouseenter = () => { if (!isAllSelected) allOpt.style.background = '#f1f5f9'; };
+                allOpt.onmouseleave = () => { allOpt.style.background = isAllSelected ? '#dbeafe' : ''; };
+                allOpt.onclick = () => {
+                  // 标记下拉为展开状态
+                  dropdownOpenState.set(id, true);
+                  // 保存当前滚动位置
+                  dropdownScrollPositions.set(id, dropdown.scrollTop);
+                  if (isAllSelected) {
+                    onChange([]);
+                  } else {
+                    onChange(options.filter((t: string) => t !== '全部'));
+                  }
+                };
+                dropdown.appendChild(allOpt);
+
+                // 其他选项
+                options.forEach((type: string) => {
+                  if (type === '全部') return;
+                  const isSelected = selected.includes(type);
+                  const opt = document.createElement('div');
+                  opt.className = 'tagselect-option';
+                  opt.style.display = 'flex';
+                  opt.style.alignItems = 'center';
+                  opt.style.justifyContent = 'space-between';
+                  opt.style.padding = '6px 12px';
+                  opt.style.cursor = 'pointer';
+                  opt.style.transition = 'background 0.15s';
+                  opt.innerHTML = `<span>${type}</span>${isSelected ? '<span style="color:#3b82f6;font-weight:bold;">✓</span>' : ''}`;
+                  if (isSelected) opt.style.background = '#dbeafe';
+                  opt.onmouseenter = () => { if (!isSelected) opt.style.background = '#f8fafc'; };
+                  opt.onmouseleave = () => { opt.style.background = isSelected ? '#dbeafe' : ''; };
+                  opt.onclick = (e: MouseEvent) => {
+                    e.stopPropagation();
+                    // 标记下拉为展开状态，以便重新渲染后保持展开
+                    dropdownOpenState.set(id, true);
+                    // 保存当前滚动位置
+                    dropdownScrollPositions.set(id, dropdown.scrollTop);
+                    if (isSelected) {
+                      onChange(selected.filter((t: string) => t !== type));
+                    } else {
+                      onChange([...selected, type]);
+                    }
+                  };
+                  dropdown.appendChild(opt);
                 });
-                // 清除
-                clearBtn.addEventListener("click", () => {
-                  Array.from(select.options).forEach(opt => { opt.selected = false; });
-                  select.dispatchEvent(new Event("change", { bubbles: true }));
-                  renderTags();
+
+                root.appendChild(dropdown);
+
+                // 恢复之前保存的滚动位置
+                const savedScrollTop = dropdownScrollPositions.get(id);
+                if (savedScrollTop !== undefined && wasOpen) {
+                  dropdown.scrollTop = savedScrollTop;
+                }
+
+                // 控制下拉显示/隐藏
+                function showDropdown() {
+                  dropdownOpenState.set(id, true);
+                  dropdown.style.display = 'block';
+                  input.querySelector('span:last-child')!.textContent = '▲';
+                }
+                function hideDropdown() {
+                  dropdownOpenState.set(id, false);
+                  dropdown.style.display = 'none';
+                  input.querySelector('span:last-child')!.textContent = '▼';
+                }
+                function toggleDropdown() {
+                  if (dropdownOpenState.get(id)) {
+                    hideDropdown();
+                  } else {
+                    showDropdown();
+                  }
+                }
+
+                // 点击下拉触发区切换下拉
+                input.onclick = (e: MouseEvent) => {
+                  e.stopPropagation();
+                  toggleDropdown();
+                };
+
+                // 点击下拉区内部不收起
+                dropdown.onmousedown = (e: MouseEvent) => {
+                  e.preventDefault();
+                };
+
+                // 点击外部区域收起下拉（使用 Map 跟踪监听器以避免重复添加）
+                const handleOutsideClick = (e: MouseEvent) => {
+                  if (!root.contains(e.target as Node)) {
+                    hideDropdown();
+                  }
+                };
+                // 移除旧的监听器（如果存在）
+                const oldHandler = outsideClickHandlers.get(id);
+                if (oldHandler) {
+                  document.removeEventListener('click', oldHandler);
+                }
+                // 保存新的监听器引用
+                outsideClickHandlers.set(id, handleOutsideClick);
+                document.addEventListener('click', handleOutsideClick);
+
+                // 键盘支持
+                input.onkeydown = (e: KeyboardEvent) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleDropdown();
+                  } else if (e.key === 'Escape') {
+                    hideDropdown();
+                  }
+                };
+              }
+
+              function rerenderEquip() {
+                renderTagSelectBox({
+                  root,
+                  options: equipOptions,
+                  selected,
+                  onChange: arr => { selected = arr; rerenderEquip(); },
+                  placeholder: "请选择装备"
                 });
+              }
+              rerenderEquip();
             }
-          // 舰船
-          const shipAllow = form.querySelector('.ship-allow-select') as HTMLSelectElement;
-          const shipDeny = form.querySelector('.ship-deny-select') as HTMLSelectElement;
-          if (shipAllow && shipDeny) setupMutualSelect(shipAllow, shipDeny);
-          // 类型
-          const typeAllow = form.querySelector('.type-allow-select') as HTMLSelectElement;
-          const typeDeny = form.querySelector('.type-deny-select') as HTMLSelectElement;
-          if (typeAllow && typeDeny) setupMutualSelect(typeAllow, typeDeny);
-          // 国家
-          const nationAllow = form.querySelector('.nation-allow-select') as HTMLSelectElement;
-          const nationDeny = form.querySelector('.nation-deny-select') as HTMLSelectElement;
-          if (nationAllow && nationDeny) setupMutualSelect(nationAllow, nationDeny);
-        }
-      }
-      // 补给任务块设置项动态显示
-      if (node.blockId === "resupply" && isSelected) {
-        const autoInput = el.querySelector("input[data-field='autoResupply']") as HTMLInputElement | null;
-        if (autoInput) {
-          autoInput.addEventListener("change", () => {
-            node.settings!.autoResupply = autoInput.checked;
-            this.render();
-          });
-        }
-      }
-
-      el.addEventListener("click", (event) => {
-        event.stopPropagation();
-        const target = event.target as HTMLElement | null;
-        if (target?.closest("input, select, label")) return;
-        if (this.activeNodeId !== node.id) {
-          // 清除之前选中节点的尺寸缓存
-          if (this.activeNodeId) {
-            this.measuredSizes.delete(this.activeNodeId);
-            this.nodeSizes.delete(this.activeNodeId);
           }
-          this.activeNodeId = node.id;
-          this.render();
         }
-      });
-
-      const commitSettings = () => {
-        const inputs = Array.from(el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[data-field], select[data-field]"));
-        inputs.forEach((input) => {
-          const key = input.dataset.field ?? "";
-          if (!key) return;
-          if (input instanceof HTMLInputElement && input.type === "checkbox") {
-            node.settings![key] = input.checked;
-            if (node.blockId === "sortie" && key === "enemyDetect") {
+        // 补给任务块设置项动态显示
+        if (node.blockId === "resupply" && isSelected) {
+          const autoInput = el.querySelector("input[data-field='autoResupply']") as HTMLInputElement | null;
+          if (autoInput) {
+            autoInput.addEventListener("change", () => {
+              node.settings!.autoResupply = autoInput.checked;
               this.render();
-            }
-            return;
+            });
           }
-          node.settings![key] = input.value;
+        }
+
+        el.addEventListener("click", (event) => {
+          event.stopPropagation();
+          const target = event.target as HTMLElement | null;
+          if (target?.closest("input, select, label")) return;
+          if (this.activeNodeId !== node.id) {
+            // 清除之前选中节点的尺寸缓存
+            if (this.activeNodeId) {
+              this.measuredSizes.delete(this.activeNodeId);
+              this.nodeSizes.delete(this.activeNodeId);
+            }
+            this.activeNodeId = node.id;
+            this.render();
+          }
         });
-        this.persistNodeSettings(node);
-      };
 
-      el.querySelectorAll<HTMLInputElement>("input[data-field]").forEach((input) => {
-        input.addEventListener("blur", commitSettings);
-        input.addEventListener("change", commitSettings);
-      });
-      el.querySelectorAll<HTMLSelectElement>("select[data-field]").forEach((select) => {
-        select.addEventListener("change", commitSettings);
-      });
+        const commitSettings = () => {
+          const inputs = Array.from(el.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input[data-field], select[data-field]"));
+          inputs.forEach((input) => {
+            const key = input.dataset.field ?? "";
+            if (!key) return;
+            if (input instanceof HTMLInputElement && input.type === "checkbox") {
+              node.settings![key] = input.checked;
+              if (node.blockId === "sortie" && key === "enemyDetect") {
+                this.render();
+              }
+              return;
+            }
+            node.settings![key] = input.value;
+          });
+          this.persistNodeSettings(node);
+        };
 
-      const settingsEl = el.querySelector<HTMLElement>(".node-settings");
-      settingsEl?.addEventListener("click", (event) => event.stopPropagation());
-      if (node.blockId === "sortie" && settingsEl) {
-        this.bindEnemyConditionControls(settingsEl, node);
-      }
+        el.querySelectorAll<HTMLInputElement>("input[data-field]").forEach((input) => {
+          input.addEventListener("blur", commitSettings);
+          input.addEventListener("change", commitSettings);
+        });
+        el.querySelectorAll<HTMLSelectElement>("select[data-field]").forEach((select) => {
+          select.addEventListener("change", commitSettings);
+        });
 
-      this.nodesLayer.appendChild(el);
-      const measuredWidth = el.offsetWidth || this.options.nodeWidth;
-      const measuredHeight = el.offsetHeight || this.options.nodeHeight;
-      this.measuredSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
-      if (this.activeNodeId === node.id) {
-        this.nodeSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
-      }
-      maxX = Math.max(maxX, node.x + measuredWidth);
-      maxY = Math.max(maxY, node.y + measuredHeight);
+        const settingsEl = el.querySelector<HTMLElement>(".node-settings");
+        settingsEl?.addEventListener("click", (event) => event.stopPropagation());
+        if (node.blockId === "sortie" && settingsEl) {
+          this.bindEnemyConditionControls(settingsEl, node);
+        }
+
+        this.nodesLayer.appendChild(el);
+        const measuredWidth = el.offsetWidth || this.options.nodeWidth;
+        const measuredHeight = el.offsetHeight || this.options.nodeHeight;
+        this.measuredSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
+        if (this.activeNodeId === node.id) {
+          this.nodeSizes.set(node.id, { width: measuredWidth, height: measuredHeight, labelWidth: size.labelWidth });
+        }
+        maxX = Math.max(maxX, node.x + measuredWidth);
+        maxY = Math.max(maxY, node.y + measuredHeight);
       } catch (error) {
         console.error('Error rendering node:', node.id, error);
       }
@@ -1889,7 +2318,7 @@ export class MapCanvas {
       if (!source || !target) return;
 
       const pathData = this.calculateConnectionPath(source, target, nodeRects);
-      
+
       const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
       path.setAttribute("d", pathData);
       path.setAttribute("class", "demo-connection");

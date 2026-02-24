@@ -27,8 +27,8 @@ const createWindow = () => {
     width: 960,
     height: 640,
     webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true
+      nodeIntegration: true,
+      contextIsolation: false
     }
   });
 
