@@ -2,6 +2,17 @@ import "./style.css";
 import { DragCanvas, setFlowLookup, setLastDragMeta } from "./drag-canvas";
 import { MapCanvas } from "./map-canvas";
 import type { DragNode, SavedFlow, SavedRunList } from "./types";
+import { loadFlowsFromPlansFolder, saveFlowToPlansFolder, deleteFlowFromPlansFolder } from "./plan-file-sync";
+
+// --- plans 同步辅助 ---
+function syncFlowsFromPlans() {
+  savedFlows = loadFlowsFromPlansFolder();
+  console.log('[debug] syncFlowsFromPlans savedFlows:', savedFlows);
+  renderSavedFlows();
+  renderFlowOptions();
+  setFlowLookup((flowId) => savedFlows.find((flow) => flow.id === flowId)?.flow);
+}
+// --- plans 同步辅助 ---
 
 const app = document.querySelector<HTMLDivElement>("#app");
 
@@ -163,6 +174,17 @@ const setActiveTab = (tabId: "start" | "config") => {
       if (flowCanvas) {
         flowCanvas.classList.toggle("is-hidden", lastConfigPanelType === "map");
       }
+      // --- 修复：每次切换到配置页都重新读取 plans 并刷新下拉 ---
+      syncFlowsFromPlans();
+      renderFlowOptions();
+      if (configCanvas) {
+        // 默认选择“新建流程”
+        if (flowSelect) {
+          flowSelect.value = "new";
+          flowSelect.dispatchEvent(new Event("change"));
+        }
+      }
+      // --- end ---
     } else {
       panel.classList.toggle("is-hidden", panel.dataset.panel !== tabId);
     }
@@ -346,14 +368,10 @@ const renderSavedFlows = () => {
     item.querySelector<HTMLButtonElement>(".flow-remove")?.addEventListener("click", (event) => {
       event.stopPropagation();
       const id = item.dataset.flowId;
-      if (!id) {
-        return;
-      }
-      savedFlows = savedFlows.filter((flow) => flow.id !== id);
-      persistSavedFlows(savedFlows);
-      renderSavedFlows();
-      renderFlowOptions();
-      setFlowLookup((flowId) => savedFlows.find((flow) => flow.id === flowId)?.flow);
+      if (!id) return;
+      const flow = savedFlows.find((f) => f.id === id);
+      if (flow) deleteFlowFromPlansFolder(flow);
+      syncFlowsFromPlans();
     });
   });
 };
@@ -485,20 +503,22 @@ draggableBlocks.forEach((block) => {
   });
 });
 
-savedFlows = loadSavedFlows();
-renderSavedFlows();
-savedRunLists = loadRunLists();
-setFlowLookup((flowId) => savedFlows.find((flow) => flow.id === flowId)?.flow);
+// 初始化时用 plans 文件夹内容覆盖 savedFlows
+syncFlowsFromPlans();
 
-const renderFlowOptions = () => {
+let lastConfigPanelType: "flow" | "map" = "flow";
+
+function renderFlowOptions() {
   if (!flowSelect) {
     return;
   }
+  console.log('[debug] renderFlowOptions savedFlows:', savedFlows);
   flowSelect.innerHTML = `
     <option value="new">新建流程</option>
     ${savedFlows.map((flow) => `<option value="${flow.id}">${flow.name}</option>`).join("")}
   `;
-};
+  console.log('[debug] flowSelect.innerHTML:', flowSelect.innerHTML);
+}
 
 renderFlowOptions();
 
@@ -599,9 +619,7 @@ runListDeleteButton?.addEventListener("click", () => {
 });
 
 saveFlowButton?.addEventListener("click", () => {
-  if (!configCanvas || !flowNameInput) {
-    return;
-  }
+  if (!configCanvas || !flowNameInput) return;
   const selectedId = flowSelect?.value ?? "new";
   const selectedFlow = selectedId !== "new" ? savedFlows.find((flow) => flow.id === selectedId) : undefined;
   const nameInput = flowNameInput.value.trim();
@@ -611,9 +629,7 @@ saveFlowButton?.addEventListener("click", () => {
     return;
   }
   const summary = configCanvas.getFlowPreview();
-  if (summary.steps === 0) {
-    return;
-  }
+  if (summary.steps === 0) return;
   const updatedFlow: SavedFlow = {
     id: selectedFlow?.id ?? `${Date.now()}`,
     name,
@@ -621,20 +637,10 @@ saveFlowButton?.addEventListener("click", () => {
     preview: summary.preview,
     flow: configCanvas.exportFlowSnapshot()
   };
-  if (selectedFlow) {
-    savedFlows = savedFlows.map((flow) => (flow.id === selectedFlow.id ? updatedFlow : flow));
-  } else {
-    savedFlows = [updatedFlow, ...savedFlows];
-  }
-  persistSavedFlows(savedFlows);
-  renderSavedFlows();
-  renderFlowOptions();
-  setFlowLookup((flowId) => savedFlows.find((flow) => flow.id === flowId)?.flow);
-  void saveFlowToFile(updatedFlow);
+  saveFlowToPlansFolder(updatedFlow);
+  syncFlowsFromPlans();
   flowNameInput.value = "";
-  if (flowSelect) {
-    flowSelect.value = updatedFlow.id;
-  }
+  if (flowSelect) flowSelect.value = updatedFlow.id;
 });
 
 const startRunButton = document.querySelector<HTMLButtonElement>("[data-start-run]");
@@ -698,6 +704,3 @@ startRunButton?.addEventListener("click", () => {
 
   void executeNodes(nodes);
 });
-
-// 记录配置页最后显示的画布类型
-let lastConfigPanelType: "flow" | "map" = "flow";
