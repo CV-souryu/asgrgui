@@ -98,7 +98,9 @@ export class MapCanvas {
   }
 
   public async loadMap(stageName: string, savedSettings?: Record<string, DragNode["settings"]>) {
-    console.debug('[MapCanvas] loadMap called', stageName, savedSettings);
+    // console.log('[MapCanvas] loadMap called', stageName, savedSettings);
+    this.nodesLayer.innerHTML = "";
+    this.connectionsLayer.innerHTML = "";
     const trimmed = stageName.trim();
     if (!trimmed) {
       this.mapData = null;
@@ -108,11 +110,13 @@ export class MapCanvas {
       this.render();
       return;
     }
+    // alert(trimmed);
     this.stageName = trimmed;
     const fileName = trimmed.endsWith(".json") ? trimmed : `${trimmed}.json`;
-    if (this.mapStage === fileName) {
+    alert(this.mapStage + ' ' + fileName);
+    /*if (this.mapStage === fileName) {
       return;
-    }
+    }*/
     try {
       const url = `/resource/maps/${fileName}`;
       const response = await fetch(url);
@@ -125,6 +129,7 @@ export class MapCanvas {
         this.render();
         return;
       }
+      // alert(`成功加载地图文件: ${fileName}，正在解析...`);
       this.mapData = await response.json();
       this.mapStage = fileName;
       this.buildMapNodes(savedSettings);
@@ -147,6 +152,7 @@ export class MapCanvas {
       } else {
         this.centerMap();
       }
+      alert(`已加载地图: ${fileName}，共 ${this.nodes.length} 个节点，${this.edges.length} 条连接`);
       this.updateBreadcrumb();
       this.render();
     } catch (e) {
@@ -1283,7 +1289,7 @@ export class MapCanvas {
   }
 
   private render() {
-    console.debug('[MapCanvas] render called');
+    console.log('[MapCanvas] render called');
     this.nodesLayer.innerHTML = "";
     let maxX = 0;
     let maxY = 0;

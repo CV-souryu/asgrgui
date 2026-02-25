@@ -951,7 +951,7 @@ export class DragCanvas {
         event.stopPropagation();
         const nodeEl = (event.currentTarget as Element)?.closest("[data-node-id]");
         const nodeId = nodeEl?.getAttribute("data-node-id");
-        // alert('[drag-canvas] 点击进入关卡地图按钮: ' + nodeId);
+        alert('[drag-canvas] 点击进入关卡地图按钮: ' + nodeId);
         if (nodeId && this.mapSettingsCallback) {
           const nodeData = this.nodes.find(n => n.id === nodeId);
           const stageName = String(nodeData?.settings?.stageName ?? "").trim();

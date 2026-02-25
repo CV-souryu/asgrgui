@@ -376,7 +376,6 @@ const renderSavedFlows = () => {
       // alert(id);
       if (!id) return;
       const flow = savedFlows.find((f) => f.id === id);
-      // alert('确认删除流程：' + flow?.name);
       if (flow) deleteFlowFromPlansFolder(flow);
       syncFlowsFromPlans();
     });
