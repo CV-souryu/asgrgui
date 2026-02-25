@@ -901,11 +901,15 @@ export class DragCanvas {
         }
       };
 
+      // 强制解锁所有输入控件，防止锁定状态串扰
       el.querySelectorAll<HTMLInputElement>("input[data-field]").forEach((input) => {
+        input.disabled = false;
+        input.readOnly = false;
         input.addEventListener("blur", commitSettings);
         input.addEventListener("change", commitSettings);
       });
       el.querySelectorAll<HTMLSelectElement>("select[data-field]").forEach((select) => {
+        select.disabled = false;
         select.addEventListener("change", commitSettings);
       });
       el.addEventListener("focusout", (event) => {
@@ -947,6 +951,7 @@ export class DragCanvas {
         event.stopPropagation();
         const nodeEl = (event.currentTarget as Element)?.closest("[data-node-id]");
         const nodeId = nodeEl?.getAttribute("data-node-id");
+        // alert('[drag-canvas] 点击进入关卡地图按钮: ' + nodeId);
         if (nodeId && this.mapSettingsCallback) {
           const nodeData = this.nodes.find(n => n.id === nodeId);
           const stageName = String(nodeData?.settings?.stageName ?? "").trim();

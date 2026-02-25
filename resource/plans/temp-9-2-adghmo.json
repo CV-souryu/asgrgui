@@ -1,0 +1,23 @@
+{
+  "id": "temp-9-2-adghmo",
+  "name": "临时-9-2-ADGHMO",
+  "flow": {
+    "nodes": [
+      { "id": "start", "label": "起点", "type": "start" },
+      { "id": "A", "label": "A", "type": "node" },
+      { "id": "D", "label": "D", "type": "node" },
+      { "id": "G", "label": "G", "type": "node" },
+      { "id": "H", "label": "H", "type": "node" },
+      { "id": "M", "label": "M", "type": "node" },
+      { "id": "O", "label": "O", "type": "node" }
+    ],
+    "edges": [
+      { "from": "start", "to": "A" },
+      { "from": "A", "to": "D" },
+      { "from": "D", "to": "G" },
+      { "from": "G", "to": "H" },
+      { "from": "H", "to": "M" },
+      { "from": "M", "to": "O" }
+    ]
+  }
+}

@@ -94,9 +94,11 @@ export class MapCanvas {
 
   public setExitCallback(callback: () => void) {
     this.exitCallback = callback;
+    console.debug('[MapCanvas] setExitCallback called', callback);
   }
 
   public async loadMap(stageName: string, savedSettings?: Record<string, DragNode["settings"]>) {
+    console.debug('[MapCanvas] loadMap called', stageName, savedSettings);
     const trimmed = stageName.trim();
     if (!trimmed) {
       this.mapData = null;
@@ -1233,14 +1235,55 @@ export class MapCanvas {
     this.breadcrumb.querySelectorAll<HTMLButtonElement>("button").forEach((button) => {
       button.addEventListener("click", () => {
         const level = Number(button.dataset.level);
-        if (level === -1 && this.exitCallback) {
-          this.exitCallback();
+        if (level === -1) {
+          // 新逻辑：直接检测当前激活tab
+          const activeTab = document.querySelector('.tabs .tab.is-active');
+          const tabType = activeTab?.getAttribute('data-tab');
+          const configPanel = document.querySelector('[data-panel="config"]');
+          const startPanel = document.querySelector('[data-panel="start"]');
+          if (tabType === 'start') {
+            // 启动页来源
+            if (this.host.parentElement) this.host.parentElement.classList.add('is-hidden');
+            if (startPanel) startPanel.classList.remove('is-hidden');
+            if (configPanel) configPanel.classList.add('is-hidden');
+            document.querySelectorAll('.tabs .tab').forEach(tab => tab.classList.toggle('is-active', tab.getAttribute('data-tab') === 'start'));
+            const runCanvas = (window as any).runCanvas;
+            if (runCanvas && typeof runCanvas.refresh === 'function') runCanvas.refresh();
+            // 居中进入关卡节点
+            if (runCanvas && typeof runCanvas.centerOnNode === 'function') {
+              const nodeId = runCanvas.lastEnterStageNodeId || runCanvas.activeNodeId;
+              // alert(nodeId);
+              if (nodeId) {
+                runCanvas.centerOnNode(nodeId);
+                runCanvas.lastEnterStageNodeId = null;
+              }
+            }
+          } else {
+            // 配置页来源
+            // alert('当前地图来源：配置界面');
+            if (configPanel) configPanel.classList.remove('is-hidden');
+            if (this.host.parentElement) this.host.parentElement.classList.add('is-hidden');
+            const flowCanvas = configPanel?.querySelector('.flow-canvas');
+            if (flowCanvas) flowCanvas.classList.remove('is-hidden');
+            // 居中选中节点
+            const configCanvas = (window as any).configCanvas;
+            // alert('尝试居中选中节点，当前configCanvas：' + (configCanvas ? '存在' : '不存在'));
+            if (configCanvas && typeof configCanvas.centerOnNode === 'function') {
+              const nodeId = configCanvas.lastEnterStageNodeId || configCanvas.activeNodeId;
+              // alert(nodeId);
+              if (nodeId) {
+                configCanvas.centerOnNode(nodeId);
+                configCanvas.lastEnterStageNodeId = null;
+              }
+            }
+          }
         }
       });
     });
   }
 
   private render() {
+    console.debug('[MapCanvas] render called');
     this.nodesLayer.innerHTML = "";
     let maxX = 0;
     let maxY = 0;
@@ -2218,6 +2261,7 @@ export class MapCanvas {
           event.stopPropagation();
           const target = event.target as HTMLElement | null;
           if (target?.closest("input, select, label")) return;
+          // alert('[map-canvas] 点击地图节点: ' + node.id);
           if (this.activeNodeId !== node.id) {
             // 清除之前选中节点的尺寸缓存
             if (this.activeNodeId) {

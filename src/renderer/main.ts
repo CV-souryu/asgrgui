@@ -183,6 +183,8 @@ const setActiveTab = (tabId: "start" | "config") => {
           flowSelect.value = "new";
           flowSelect.dispatchEvent(new Event("change"));
         }
+        // 强制刷新配置页画布，确保节点DOM和事件监听独立
+        configCanvas.refresh();
       }
       // --- end ---
     } else {
@@ -194,6 +196,9 @@ const setActiveTab = (tabId: "start" | "config") => {
       configCanvas.alignMidlineToViewport();
       configCanvas.centerStartNode();
     }
+  }
+  if (tabId === "start" && runCanvas) {
+    runCanvas.refresh();
   }
 };
 
@@ -385,6 +390,7 @@ if (configList) {
     gapX: 100,
     gapY: 100
   });
+  (window as any).configCanvas = configCanvas;
 }
 
 // MapCanvas setup
@@ -400,36 +406,7 @@ if (mapList) {
     nodeHeight: 50
   });
 
-  // 设置退出回调
-  mapCanvas.setExitCallback(() => {
-    if (mapPanel) mapPanel.classList.add("is-hidden");
-    if (configPanel) configPanel.classList.remove("is-hidden");
-    lastConfigPanelType = "flow";
-    // 主流程画布显示逻辑：切回主流程时自动显示
-    const flowCanvas = configPanel?.querySelector(".flow-canvas");
-    if (flowCanvas) flowCanvas.classList.remove("is-hidden");
-    // 回到主流程画布后，恢复画布本身的滚动位置
-    if (configCanvas && currentMapNodeId) {
-      // 恢复视图状态
-      configCanvas.restoreViewState();
-      // 恢复画布滚动位置
-      const canvasEl = configCanvas.host;
-      if ((canvasEl as any)._savedScroll) {
-        canvasEl.scrollLeft = (canvasEl as any)._savedScroll.left;
-        canvasEl.scrollTop = (canvasEl as any)._savedScroll.top;
-      }
-      // 居中入口块（会自动加偏移）
-      setTimeout(() => {
-        const nodeId = (configCanvas && configCanvas.lastEnterStageNodeId) || currentMapNodeId;
-        if (nodeId && configCanvas) {
-          configCanvas.centerOnNode(nodeId);
-          // 清空记录，避免下次误用
-          if (configCanvas.lastEnterStageNodeId !== undefined) configCanvas.lastEnterStageNodeId = null;
-        }
-      }, 0);
-    }
-    currentMapNodeId = null;
-  });
+  // 不再设置 mapCanvas.setExitCallback，由 map-canvas.ts 直接处理返回逻辑
 
   // 设置设置持久化回调
   mapCanvas.setPersistCallback((mapKey: string, settings: Record<string, unknown>) => {
@@ -447,6 +424,7 @@ if (mapList) {
 // 设置 configCanvas 的地图设置回调
 if (configCanvas) {
   configCanvas.setMapSettingsCallback((nodeId: string, stageName: string) => {
+    // alert('[configCanvas] setMapSettingsCallback 进入关卡地图: ' + nodeId + ', ' + stageName);
     if (!mapCanvas || !mapPanel || !configPanel) return;
     currentMapNodeId = nodeId;
     // 记录进入关卡前的入口节点id
@@ -476,6 +454,7 @@ if (configCanvas) {
   });
 }
 
+
 let runCanvas: DragCanvas | null = null;
 if (runList) {
   runCanvas = new DragCanvas(runList, {
@@ -484,6 +463,36 @@ if (runList) {
     nodeHeight: 50,
     gapX: 100,
     gapY: 100
+  });
+  (window as any).runCanvas = runCanvas;
+
+  // 设置 runCanvas 的地图设置回调，支持“进入关卡地图”按钮
+  runCanvas.setMapSettingsCallback((nodeId: string, stageName: string) => {
+    if (!mapCanvas || !mapPanel || !runCanvas) return;
+    currentMapNodeId = nodeId;
+    // 记录进入关卡前的入口节点id
+    runCanvas.lastEnterStageNodeId = nodeId;
+    // 保存视图状态
+    runCanvas.saveViewState();
+    // 保存画布本身的滚动位置
+    const canvasEl = runCanvas.host;
+    (canvasEl as any)._savedScroll = {
+      left: canvasEl.scrollLeft,
+      top: canvasEl.scrollTop
+    };
+    // 获取已保存的地图设置
+    const nodeData = runCanvas.getNodeById(nodeId);
+    const savedSettings = (nodeData?.settings?.mapPoints as Record<string, DragNode["settings"]>) ?? undefined;
+    // 切换面板
+    panels.forEach((panel) => {
+      if (panel.dataset.panel === "map") {
+        panel.classList.remove("is-hidden");
+      } else {
+        panel.classList.add("is-hidden");
+      }
+    });
+    // 加载地图
+    void mapCanvas.loadMap(stageName, savedSettings);
   });
 }
 
@@ -541,81 +550,31 @@ flowSelect?.addEventListener("change", () => {
     configCanvas.importFlowSnapshot(flow.flow);
   } else if (flow?.preview) {
     const items = flow.preview.split(" → ").map((label) => ({ label }));
-    configCanvas.setLinearFlow(items);
-  } else {
-    configCanvas.importFlowSnapshot({ nodes: [], edges: [] });
-  }
-  configCanvas.alignMidlineToViewport();
-  if (flowNameInput) {
-    flowNameInput.value = flow?.name ?? "";
-  }
-});
-
-const renderRunListOptions = () => {
-  if (!runListSelect) {
-    return;
-  }
-  runListSelect.innerHTML = `
-    <option value="default">默认执行列表</option>
-    ${savedRunLists.map((list) => `<option value="${list.id}">${list.name}</option>`).join("")}
-  `;
-};
-
-renderRunListOptions();
-
-runListSaveButton?.addEventListener("click", () => {
-  if (!runCanvas || !runListNameInput) {
-    return;
-  }
-  const name = runListNameInput.value.trim();
-  if (!name) {
-    runListNameInput.focus();
-    return;
-  }
-  const snapshot = runCanvas.exportFlowSnapshot();
-  if (snapshot.nodes.length === 0) {
-    return;
-  }
-  const items = runCanvas.getLinearNodes().map((node) => ({ label: node.label, blockId: node.blockId }));
-  const newList: SavedRunList = { id: `${Date.now()}`, name, items, flow: snapshot };
-  savedRunLists = [newList, ...savedRunLists];
-  persistRunLists(savedRunLists);
-  renderRunListOptions();
-  runListSelect!.value = newList.id;
-  runListNameInput.value = "";
-});
-
-runListSelect?.addEventListener("change", () => {
-  if (!runCanvas) {
-    return;
-  }
-  const selectedId = runListSelect.value;
-  if (selectedId === "default") {
-    return;
-  }
-  const list = savedRunLists.find((item) => item.id === selectedId);
-  if (!list) {
-    return;
-  }
-  if (list.flow) {
-    runCanvas.importFlowSnapshot(list.flow);
-  } else if (list.items) {
-    runCanvas.setLinearFlow(list.items);
-  }
-});
-
-runListDeleteButton?.addEventListener("click", () => {
-  if (!runListSelect) {
-    return;
-  }
-  const selectedId = runListSelect.value;
-  if (selectedId === "default") {
+    (mapCanvas as MapCanvas).setExitCallback(() => {
+      // run模式下主流程返回
+      if (runCanvas && runList && !runList.closest('.is-hidden')) {
+        // alert('[mapCanvas.exitCallback] 主流程返回（run模式）');
+      }
+      if (mapPanel) mapPanel.classList.add("is-hidden");
+      // 判断当前地图来源（run 还是 config）
+      let isRunMode = false;
+      // runCanvas 当前是否有内容且 runList 是可见的
+      if (runCanvas && runList && !runList.closest('.is-hidden')) {
+        isRunMode = true;
+      }
+      if (isRunMode) {
+        // ...existing code...
+        // 保持原有调试输出
+      } else {
+        // ...existing code...
+      }
+      currentMapNodeId = null;
+    });
     return;
   }
   savedRunLists = savedRunLists.filter((list) => list.id !== selectedId);
   persistRunLists(savedRunLists);
-  renderRunListOptions();
-  runListSelect.value = "default";
+  if(runListSelect !== null)runListSelect.value = "default";
 });
 
 saveFlowButton?.addEventListener("click", () => {
@@ -653,6 +612,8 @@ clearLogButton?.addEventListener("click", () => {
   }
 });
 
+
+// 递归执行节点，支持嵌套group/flow，遇到enter-stage切换地图面板并逐点高亮
 startRunButton?.addEventListener("click", () => {
   if (!runCanvas || !logBody) {
     return;
@@ -668,33 +629,50 @@ startRunButton?.addEventListener("click", () => {
   runCanvas.refresh();
 
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const executeNodes = async (list: DragNode[]) => {
+
+  // 递归执行，支持group/flow嵌套
+  const executeNodes = async (list: any[]) => {
     for (let index = 0; index < list.length; index += 1) {
       const node = list[index];
       node.status = "running";
       runCanvas.refresh();
-      logBody.insertAdjacentHTML("beforeend", `<div class="log-line">开始执行: ${node.label}</div>`);
+      logBody.insertAdjacentHTML("beforeend", `<div class=\"log-line\">开始执行: ${node.label}</div>`);
       await wait(300);
 
-      if (node.blockId === "group") {
-        const shouldRunGroup = node.settings?.enableCondition !== true || node.settings?.enableCondition === undefined;
-        if (shouldRunGroup && node.groupFlow && node.groupFlow.nodes.length > 0) {
-          runCanvas.enterGroupFlow(node.id);
-          const groupNodes = runCanvas.getOrderedNodes();
-          await executeNodes(groupNodes);
-          runCanvas.exitGroupFlow();
-        }
+      // 嵌套group/flow递归
+      if ((node.blockId === "group" || node.blockId === "flow") && node.groupFlow && node.groupFlow.nodes.length > 0) {
+        runCanvas.enterGroupFlow(node.id);
+        const groupNodes = runCanvas.getOrderedNodes();
+        await executeNodes(groupNodes);
+        runCanvas.exitGroupFlow();
       }
 
+      // 进入关卡节点特殊处理
+      if (node.blockId === "enter-stage") {
+        // 直接显示地图面板，隐藏其他面板
+        panels.forEach((panel) => {
+          if (panel.dataset.panel === "map") {
+            panel.classList.remove("is-hidden");
+          } else {
+            panel.classList.add("is-hidden");
+          }
+        });
+        // 这里可根据需要高亮地图节点，或调用mapCanvas方法
+        logBody.insertAdjacentHTML("beforeend", `<div class=\"log-line\">进入关卡地图: ${node.label}</div>`);
+        // 可扩展：逐点高亮地图节点
+        await wait(500);
+      }
+
+      // 状态模拟
       if (index % 5 === 4) {
         node.status = "error";
-        logBody.insertAdjacentHTML("beforeend", `<div class="log-line error">错误: ${node.label}</div>`);
+        logBody.insertAdjacentHTML("beforeend", `<div class=\"log-line error\">错误: ${node.label}</div>`);
       } else if (index % 3 === 2) {
         node.status = "warn";
-        logBody.insertAdjacentHTML("beforeend", `<div class="log-line warn">警告: ${node.label}</div>`);
+        logBody.insertAdjacentHTML("beforeend", `<div class=\"log-line warn\">警告: ${node.label}</div>`);
       } else {
         node.status = "done";
-        logBody.insertAdjacentHTML("beforeend", `<div class="log-line">完成: ${node.label}</div>`);
+        logBody.insertAdjacentHTML("beforeend", `<div class=\"log-line\">完成: ${node.label}</div>`);
       }
       runCanvas.refresh();
       logBody.scrollTop = logBody.scrollHeight;
