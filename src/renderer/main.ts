@@ -373,8 +373,10 @@ const renderSavedFlows = () => {
     item.querySelector<HTMLButtonElement>(".flow-remove")?.addEventListener("click", (event) => {
       event.stopPropagation();
       const id = item.dataset.flowId;
+      // alert(id);
       if (!id) return;
       const flow = savedFlows.find((f) => f.id === id);
+      // alert('确认删除流程：' + flow?.name);
       if (flow) deleteFlowFromPlansFolder(flow);
       syncFlowsFromPlans();
     });

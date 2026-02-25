@@ -52,6 +52,7 @@ export function saveFlowToPlansFolder(flow: SavedFlow) {
 export function deleteFlowFromPlansFolder(flow: SavedFlow) {
   const req = (globalThis as any).require as ((name: string) => any) | undefined;
   if (!req) return;
+  // alert('删除流程：' + flow.name);
   const fs = req("fs");
   const path = req("path");
   const proc = (globalThis as any).process as { cwd?: () => string } | undefined;
@@ -59,5 +60,6 @@ export function deleteFlowFromPlansFolder(flow: SavedFlow) {
   const dir = path.resolve(baseDir, "resource/plans");
   const safeName = (flow.name || "flow").replace(/[\\/:*?"<>|]+/g, "-");
   const fileName = path.resolve(dir, `${safeName}.json`);
+  // alert('尝试删除文件：' + fileName);
   if (fs.existsSync(fileName)) fs.unlinkSync(fileName);
 }
