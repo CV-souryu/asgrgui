@@ -1246,6 +1246,7 @@ export class MapCanvas {
           const activeTab = document.querySelector('.tabs .tab.is-active');
           const tabType = activeTab?.getAttribute('data-tab');
           const configPanel = document.querySelector('[data-panel="config"]');
+          const mapPanel = document.querySelector('[data-panel="map"]');
           const startPanel = document.querySelector('[data-panel="start"]');
           if (tabType === 'start') {
             // 启动页来源
@@ -1268,7 +1269,8 @@ export class MapCanvas {
             // 配置页来源
             // alert('当前地图来源：配置界面');
             if (configPanel) configPanel.classList.remove('is-hidden');
-            if (this.host.parentElement) this.host.parentElement.classList.add('is-hidden');
+            if(mapPanel)mapPanel.classList.add('is-hidden');     
+            // if (this.host.parentElement) this.host.parentElement.classList.add('is-hidden');
             const flowCanvas = configPanel?.querySelector('.flow-canvas');
             if (flowCanvas) flowCanvas.classList.remove('is-hidden');
             // 居中选中节点
